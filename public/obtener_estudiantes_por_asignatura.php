@@ -15,6 +15,7 @@ try {
     $anio_lectivo_id = getActiveAcademicYearId($conexion);
     ensureAlumnosFotoSchema($conexion);
     $hasFotoUrl = dbColumnExists($conexion, 'alumnos', 'foto_url');
+    $hasAsincronico = dbColumnExists($conexion, 'alumnos', 'asincronico');
     
     $curso_id = $_POST['curso_id'];
     $asignatura_id = $_POST['asignatura_id'];
@@ -23,6 +24,7 @@ try {
     $hasMatriculas = $anio_lectivo_id && dbTableExists($conexion, 'matriculas');
     $hasMallaAnual = dbTableExists($conexion, 'curso_asignatura_anio');
     $fotoField = $hasFotoUrl ? "a.foto_url,\n" : '';
+    $asincronicoField = $hasAsincronico ? "a.asincronico,\n" : '0 AS asincronico,\n';
 
     if ($hasMatriculas) {
         if ($hasMallaAnual) {
@@ -32,6 +34,7 @@ try {
                     a.nombres,
                     a.apellidos,
                     {$fotoField}
+                    {$asincronicoField}
                     a.estado,
                     asig.nombre as nombre_asignatura,
                     :mes as mes,
@@ -53,7 +56,6 @@ try {
                 INNER JOIN asignaturas asig ON asig.id_asignatura = caa.id_asignatura
                 WHERE m.id_curso = :curso_id
                   AND m.id_anio_lectivo = :id_anio_lectivo
-                  AND a.estado = 1
                 ORDER BY a.apellidos, a.nombres
             ";
         } else {
@@ -63,6 +65,7 @@ try {
                     a.nombres,
                     a.apellidos,
                     {$fotoField}
+                    {$asincronicoField}
                     a.estado,
                     asig.nombre as nombre_asignatura,
                     :mes as mes,
@@ -82,7 +85,6 @@ try {
                 INNER JOIN asignaturas asig ON asig.id_asignatura = ca.id_asignatura
                 WHERE m.id_curso = :curso_id
                   AND m.id_anio_lectivo = :id_anio_lectivo
-                  AND a.estado = 1
                 ORDER BY a.apellidos, a.nombres
             ";
         }
@@ -93,6 +95,7 @@ try {
                 a.nombres, 
                 a.apellidos,
                 {$fotoField}
+                {$asincronicoField}
                 a.estado,
                 asig.nombre as nombre_asignatura,
                 :mes as mes,
@@ -110,7 +113,6 @@ try {
                AND ca.id_asignatura = :asignatura_id
             INNER JOIN asignaturas asig ON asig.id_asignatura = ca.id_asignatura
             WHERE a.id_curso = :curso_id
-              AND a.estado = 1
             ORDER BY a.apellidos, a.nombres
         ";
     }

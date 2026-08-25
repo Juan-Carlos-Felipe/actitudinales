@@ -19,6 +19,16 @@ ensureUserEmailColumnsSchema($pdo);
 ensureScheduledEmailsSchema($pdo);
 ensureUserNotificationStateSchema($pdo);
 
+// Generar token CSRF si no existe
+if (empty($_SESSION['csrf_token'])) {
+    try {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    } catch (Throwable $e) {
+        $_SESSION['csrf_token'] = md5(uniqid((string)mt_rand(), true));
+    }
+}
+$csrfToken = $_SESSION['csrf_token'];
+
 $status = null;
 $statusType = 'info';
 
@@ -325,6 +335,162 @@ if ($userId > 0) {
             <div class="alert alert-<?php echo htmlspecialchars($statusType, ENT_QUOTES, 'UTF-8'); ?> shadow-sm">
                 <?php echo htmlspecialchars($status, ENT_QUOTES, 'UTF-8'); ?>
             </div>
+        <?php endif; ?>
+
+        <?php
+        // Cargar o guardar configuración del Recordatorio Mensual a Docentes
+        $configRecordatorio = [
+            'activo' => 1,
+            'destinatario' => 'profesores@liceotecnicopuentenuble.cl',
+            'remitente' => 'actitudinal@liceotecnicopuentenuble.cl',
+            'asunto' => 'Recordatorio Actitudinales',
+            'mensaje' => "Estimados(as):\n\nEsperando que se encuentren bien, les recordamos realizar oportunamente el ingreso de las evaluaciones actitudinales correspondientes al periodo actual.\n\nAgradecemos desde ya su compromiso y colaboración.\n\nSaludos cordiales.",
+            'dia_mes' => 25,
+            'hora' => '09:00'
+        ];
+
+        if ($isAdmin) {
+            if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['guardar_config_recordatorio'])) {
+                $tokenReq = $_POST['csrf_token'] ?? '';
+                if (!hash_equals($_SESSION['csrf_token'] ?? '', (string)$tokenReq)) {
+                    $statusType = 'danger';
+                    $status = 'Error de validación de seguridad CSRF.';
+                } else {
+                    $recActivo = isset($_POST['rec_activo']) ? 1 : 0;
+                    $recAsunto = trim((string)($_POST['rec_asunto'] ?? 'Recordatorio Actitudinales'));
+                    $recMensaje = trim((string)($_POST['rec_mensaje'] ?? ''));
+                    $recDia = max(1, min(28, (int)($_POST['rec_dia'] ?? 25)));
+                    $recHora = trim((string)($_POST['rec_hora'] ?? '09:00'));
+
+                    try {
+                        $stmtRecSave = $pdo->prepare("
+                            INSERT INTO configuracion_recordatorio_mensual (id, activo, destinatario, remitente, asunto, mensaje, dia_mes, hora, actualizado_por)
+                            VALUES (1, :activo, 'profesores@liceotecnicopuentenuble.cl', 'actitudinal@liceotecnicopuentenuble.cl', :asunto, :mensaje, :dia, :hora, :admin_id)
+                            ON DUPLICATE KEY UPDATE
+                                activo = VALUES(activo),
+                                asunto = VALUES(asunto),
+                                mensaje = VALUES(mensaje),
+                                dia_mes = VALUES(dia_mes),
+                                hora = VALUES(hora),
+                                actualizado_por = VALUES(actualizado_por)
+                        ");
+                        $stmtRecSave->execute([
+                            ':activo' => $recActivo,
+                            ':asunto' => $recAsunto,
+                            ':mensaje' => $recMensaje,
+                            ':dia' => $recDia,
+                            ':hora' => $recHora . ':00',
+                            ':admin_id' => $userId
+                        ]);
+                        $statusType = 'success';
+                        $status = 'Configuración del recordatorio mensual guardada correctamente.';
+                    } catch (Throwable $e) {
+                        $statusType = 'danger';
+                        $status = 'Error al guardar la configuración del recordatorio.';
+                    }
+                }
+            }
+
+            if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ejecutar_recordatorio_manual'])) {
+                $tokenReq = $_POST['csrf_token'] ?? '';
+                if (!hash_equals($_SESSION['csrf_token'] ?? '', (string)$tokenReq)) {
+                    $statusType = 'danger';
+                    $status = 'Error de validación de seguridad CSRF.';
+                } else {
+                    $periodoActual = date('Y-m');
+                    try {
+                        $stmtGetRec = $pdo->query("SELECT * FROM configuracion_recordatorio_mensual WHERE id = 1 LIMIT 1");
+                        $rowRec = $stmtGetRec->fetch(PDO::FETCH_ASSOC);
+                        $asuntoMail = $rowRec['asunto'] ?? 'Recordatorio Actitudinales';
+                        $mensajeMail = $rowRec['mensaje'] ?? "Estimados(as):\n\nEsperando que se encuentren bien, les recordamos realizar oportunamente el ingreso de las evaluaciones actitudinales correspondientes al periodo actual.\n\nAgradecemos desde ya su compromiso y colaboración.\n\nSaludos cordiales.";
+
+                        $htmlRecordatorio = act_email_masivo_html($pdo, $asuntoMail, $mensajeMail);
+                        $res = sendBulkEmail(['profesores@liceotecnicopuentenuble.cl'], $asuntoMail, $htmlRecordatorio, 'notifications', $pdo, 'recordatorio');
+
+                        $stmtLog = $pdo->prepare("
+                            INSERT INTO log_recordatorio_docentes (periodo_mes, destinatario, asunto, resultado, modo, ejecutado_por)
+                            VALUES (:periodo, 'profesores@liceotecnicopuentenuble.cl', :asunto, 'exito', 'manual', :admin_id)
+                        ");
+                        $stmtLog->execute([':periodo' => $periodoActual, ':asunto' => $asuntoMail, ':admin_id' => $userId]);
+
+                        $statusType = 'success';
+                        $status = 'Recordatorio mensual ejecutado manualmente con éxito.';
+                    } catch (Throwable $e) {
+                        $statusType = 'danger';
+                        $status = 'Error al ejecutar el recordatorio manual.';
+                    }
+                }
+            }
+
+            try {
+                $stmtGetRec = $pdo->query("SELECT * FROM configuracion_recordatorio_mensual WHERE id = 1 LIMIT 1");
+                $rowRec = $stmtGetRec->fetch(PDO::FETCH_ASSOC);
+                if ($rowRec) {
+                    $configRecordatorio['activo'] = (int)$rowRec['activo'];
+                    $configRecordatorio['asunto'] = $rowRec['asunto'];
+                    $configRecordatorio['mensaje'] = $rowRec['mensaje'];
+                    $configRecordatorio['dia_mes'] = (int)$rowRec['dia_mes'];
+                    $configRecordatorio['hora'] = substr((string)$rowRec['hora'], 0, 5);
+                }
+            } catch (Throwable $e) {}
+        }
+        ?>
+
+        <?php if ($isAdmin): ?>
+        <!-- Panel de Recordatorio Mensual a Docentes -->
+        <div class="card shadow-sm border-0 mb-4">
+            <div class="card-header bg-white d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <div class="fw-bold text-primary"><i class="bi bi-clock-history me-2"></i>Recordatorio Mensual Automático a Docentes</div>
+                <span class="badge <?php echo $configRecordatorio['activo'] ? 'bg-success' : 'bg-secondary'; ?>">
+                    <?php echo $configRecordatorio['activo'] ? 'Programación Activa' : 'Desactivado'; ?>
+                </span>
+            </div>
+            <div class="card-body">
+                <form method="post" autocomplete="off">
+                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Destinatario Fijo</label>
+                            <input type="text" class="form-control bg-light" value="profesores@liceotecnicopuentenuble.cl" readonly>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Remitente Fijo</label>
+                            <input type="text" class="form-control bg-light" value="actitudinal@liceotecnicopuentenuble.cl" readonly>
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label fw-semibold">Asunto del Correo</label>
+                            <input type="text" class="form-control" name="rec_asunto" value="<?php echo htmlspecialchars($configRecordatorio['asunto'], ENT_QUOTES, 'UTF-8'); ?>" required>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label fw-semibold">Día del Mes (1-28)</label>
+                            <input type="number" class="form-control" name="rec_dia" min="1" max="28" value="<?php echo (int)$configRecordatorio['dia_mes']; ?>" required>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label fw-semibold">Hora de Envío</label>
+                            <input type="time" class="form-control" name="rec_hora" value="<?php echo htmlspecialchars($configRecordatorio['hora'], ENT_QUOTES, 'UTF-8'); ?>" required>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label fw-semibold">Mensaje del Recordatorio</label>
+                            <textarea class="form-control" name="rec_mensaje" rows="5" required><?php echo htmlspecialchars($configRecordatorio['mensaje'], ENT_QUOTES, 'UTF-8'); ?></textarea>
+                        </div>
+                        <div class="col-12 d-flex align-items-center justify-content-between flex-wrap gap-2 pt-2">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" name="rec_activo" id="recActivoSwitch" <?php echo $configRecordatorio['activo'] ? 'checked' : ''; ?>>
+                                <label class="form-check-label fw-semibold" for="recActivoSwitch">Activar envío automático mensual</label>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button type="submit" name="ejecutar_recordatorio_manual" value="1" class="btn btn-outline-warning btn-sm">
+                                    <i class="bi bi-play-circle me-1"></i>Ejecutar Ahora
+                                </button>
+                                <button type="submit" name="guardar_config_recordatorio" value="1" class="btn btn-primary btn-sm">
+                                    <i class="bi bi-save me-1"></i>Guardar Configuración
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
         <?php endif; ?>
 
         <?php if ($isAdmin): ?>

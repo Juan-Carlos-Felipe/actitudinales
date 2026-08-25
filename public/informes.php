@@ -100,7 +100,7 @@ try {
 
     $isFuncionario = !in_array((int)$rol_usuario, [4, 5], true);
     $isAjax = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
-        && (isset($_POST['buscar_asignaturas']) || isset($_POST['buscar_estudiantes']) || isset($_POST['buscar_meses']) || isset($_POST['curso_id']));
+        && (isset($_POST['buscar_asignaturas']) || isset($_POST['buscar_estudiantes']) || isset($_POST['buscar_meses']) || isset($_POST['curso_id']) || isset($_POST['accion_informe']));
     if (!$isFuncionario) {
         if ($isAjax) {
             header('Content-Type: application/json');
@@ -150,6 +150,204 @@ try {
 
 } catch (PDOException $e) {
     die("Error de conexión: " . $e->getMessage());
+}
+
+// Manejo AJAX para Informe General y Rendimiento en Asignatura
+if (isset($_POST['accion_informe'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $accion = (string)$_POST['accion_informe'];
+
+    if ($accion === 'obtener_informe_general') {
+        $curso_id = (int)($_POST['curso_id'] ?? 0);
+        $asignatura_id = (int)($_POST['asignatura_id'] ?? 0);
+        $anio = (int)($_POST['anio'] ?? $anio_activo);
+        $mes = (int)($_POST['mes'] ?? 0);
+
+        if ($curso_id <= 0) {
+            echo json_encode(['success' => false, 'error' => 'Debe seleccionar un curso']);
+            exit;
+        }
+
+        try {
+            $hasAsincronico = dbColumnExists($conexion, 'alumnos', 'asincronico');
+            $asincronicoCol = $hasAsincronico ? "a.asincronico" : "0 AS asincronico";
+
+            $stmtAlum = $conexion->prepare("
+                SELECT a.id_alumno, a.nombres, a.apellidos, a.rut, a.estado, {$asincronicoCol}
+                FROM alumnos a
+                WHERE a.id_curso = :curso
+                ORDER BY a.apellidos, a.nombres
+            ");
+            $stmtAlum->execute([':curso' => $curso_id]);
+            $alumnos = $stmtAlum->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $sqlEval = "
+                SELECT ea.id_alumno, ea.id_asignatura, ea.mes, ea.promedio_final, asig.nombre AS nombre_asignatura
+                FROM evaluaciones_alumnos ea
+                INNER JOIN asignaturas asig ON asig.id_asignatura = ea.id_asignatura
+                WHERE ea.id_curso = :curso AND ea.anio = :anio
+            ";
+            $paramsEval = [':curso' => $curso_id, ':anio' => $anio];
+            if ($asignatura_id > 0) {
+                $sqlEval .= " AND ea.id_asignatura = :asig";
+                $paramsEval[':asig'] = $asignatura_id;
+            }
+            if ($mes > 0) {
+                $sqlEval .= " AND ea.mes = :mes";
+                $paramsEval[':mes'] = $mes;
+            }
+
+            $stmtEval = $conexion->prepare($sqlEval);
+            $stmtEval->execute($paramsEval);
+            $evaluaciones = $stmtEval->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $evalMap = [];
+            foreach ($evaluaciones as $ev) {
+                $evalMap[(int)$ev['id_alumno']][] = (float)$ev['promedio_final'];
+            }
+
+            $filas = [];
+            $totalEvaluados = 0;
+            $totalSinData = 0;
+            $sumaPromedios = 0.0;
+
+            foreach ($alumnos as $idx => $al) {
+                $aid = (int)$al['id_alumno'];
+                $isActivo = (int)$al['estado'] === 1;
+                $isAsincronico = (int)($al['asincronico'] ?? 0) === 1;
+
+                $notasArr = $evalMap[$aid] ?? [];
+                $promStr = 'Sin datos';
+                if (!empty($notasArr)) {
+                    $prom = array_sum($notasArr) / count($notasArr);
+                    $promStr = number_format(round($prom, 1), 1, ',', '.');
+                    $totalEvaluados++;
+                    $sumaPromedios += round($prom, 1);
+                } else {
+                    $totalSinData++;
+                }
+
+                $estadoTag = 'Activo';
+                if (!$isActivo) $estadoTag = 'Deshabilitado';
+                else if ($isAsincronico) $estadoTag = 'Asincrónico';
+
+                $filas[] = [
+                    'num' => $idx + 1,
+                    'nombre' => $al['apellidos'] . ', ' . $al['nombres'],
+                    'rut' => $al['rut'],
+                    'estado' => $estadoTag,
+                    'nota' => $promStr
+                ];
+            }
+
+            $promediosCursoStr = $totalEvaluados > 0
+                ? number_format(round($sumaPromedios / $totalEvaluados, 1), 1, ',', '.')
+                : 'Sin datos';
+
+            echo json_encode([
+                'success' => true,
+                'filas' => $filas,
+                'resumen' => [
+                    'total_estudiantes' => count($alumnos),
+                    'evaluados' => $totalEvaluados,
+                    'sin_datos' => $totalSinData,
+                    'promedio_curso' => $promediosCursoStr
+                ]
+            ]);
+            exit;
+        } catch (Throwable $e) {
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+            exit;
+        }
+    }
+
+    if ($accion === 'obtener_rendimiento_asignatura') {
+        $curso_id = (int)($_POST['curso_id'] ?? 0);
+        $asignatura_id = (int)($_POST['asignatura_id'] ?? 0);
+        $anio = (int)($_POST['anio'] ?? $anio_activo);
+
+        if ($curso_id <= 0) {
+            echo json_encode(['success' => false, 'error' => 'Debe seleccionar un curso']);
+            exit;
+        }
+
+        try {
+            $hasAsincronico = dbColumnExists($conexion, 'alumnos', 'asincronico');
+            $asincronicoCol = $hasAsincronico ? "a.asincronico" : "0 AS asincronico";
+
+            $stmtAlum = $conexion->prepare("
+                SELECT a.id_alumno, a.nombres, a.apellidos, a.estado, {$asincronicoCol}
+                FROM alumnos a
+                WHERE a.id_curso = :curso
+                ORDER BY a.apellidos, a.nombres
+            ");
+            $stmtAlum->execute([':curso' => $curso_id]);
+            $alumnos = $stmtAlum->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $sqlEval = "
+                SELECT ea.id_alumno, ea.mes, ea.promedio_final
+                FROM evaluaciones_alumnos ea
+                WHERE ea.id_curso = :curso AND ea.anio = :anio
+            ";
+            $paramsEval = [':curso' => $curso_id, ':anio' => $anio];
+            if ($asignatura_id > 0) {
+                $sqlEval .= " AND ea.id_asignatura = :asig";
+                $paramsEval[':asig'] = $asignatura_id;
+            }
+
+            $stmtEval = $conexion->prepare($sqlEval);
+            $stmtEval->execute($paramsEval);
+            $evaluaciones = $stmtEval->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+            $evalSem1 = [];
+            $evalSem2 = [];
+            foreach ($evaluaciones as $ev) {
+                $aid = (int)$ev['id_alumno'];
+                $m = (int)$ev['mes'];
+                $val = (float)$ev['promedio_final'];
+                if ($m >= 3 && $m <= 7) {
+                    $evalSem1[$aid][] = $val;
+                } else if ($m >= 8 && $m <= 12) {
+                    $evalSem2[$aid][] = $val;
+                }
+            }
+
+            $filas = [];
+            foreach ($alumnos as $al) {
+                $aid = (int)$al['id_alumno'];
+                $s1Arr = $evalSem1[$aid] ?? [];
+                $s2Arr = $evalSem2[$aid] ?? [];
+
+                $promS1 = !empty($s1Arr) ? round(array_sum($s1Arr) / count($s1Arr), 1) : null;
+                $promS2 = !empty($s2Arr) ? round(array_sum($s2Arr) / count($s2Arr), 1) : null;
+
+                $promAnualStr = 'Sin datos';
+                if ($promS1 !== null && $promS2 !== null) {
+                    $promAnualStr = number_format(round(($promS1 + $promS2) / 2, 1), 1, ',', '.');
+                } else if ($promS1 !== null) {
+                    $promAnualStr = number_format($promS1, 1, ',', '.');
+                } else if ($promS2 !== null) {
+                    $promAnualStr = number_format($promS2, 1, ',', '.');
+                }
+
+                $filas[] = [
+                    'nombre' => $al['apellidos'] . ', ' . $al['nombres'],
+                    'semestre1' => $promS1 !== null ? number_format($promS1, 1, ',', '.') : 'Sin datos',
+                    'semestre2' => $promS2 !== null ? number_format($promS2, 1, ',', '.') : 'Sin datos',
+                    'anual' => $promAnualStr
+                ];
+            }
+
+            echo json_encode([
+                'success' => true,
+                'filas' => $filas
+            ]);
+            exit;
+        } catch (Throwable $e) {
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+            exit;
+        }
+    }
 }
 
 if (isset($_POST['buscar_asignaturas']) || (isset($_POST['curso_id']) && !isset($_POST['buscar_estudiantes']) && !isset($_POST['buscar_meses']))) {
@@ -437,10 +635,30 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
                 </div>
             </div>
         </div>
+            <!-- Pestañas de navegación de Informes -->
+            <ul class="nav nav-tabs mb-4 border-bottom-0" id="informesTabs" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active fw-bold" id="tab-individual" data-bs-toggle="tab" data-bs-target="#content-individual" type="button" role="tab">
+                        <i class="bi bi-person me-2"></i>Informe Individual por Estudiante
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link fw-bold" id="tab-general" data-bs-toggle="tab" data-bs-target="#content-general" type="button" role="tab">
+                        <i class="bi bi-people me-2"></i>Informe General del Curso
+                    </button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link fw-bold" id="tab-rendimiento" data-bs-toggle="tab" data-bs-target="#content-rendimiento" type="button" role="tab">
+                        <i class="bi bi-graph-up me-2"></i>Rendimiento en Asignatura
+                    </button>
+                </li>
+            </ul>
+
             <!-- [ Main Content ] start -->
-            <div class="row">
-                <div class="col-sm-12">
-                    <div class="card shadow-sm border-0">
+            <div class="tab-content" id="informesTabsContent">
+                <!-- Pestaña 1: Informe Individual -->
+                <div class="tab-pane fade show active" id="content-individual" role="tabpanel">
+                    <div class="card shadow-sm border-0 mb-4">
                         <div class="card-header bg-white border-bottom-0">
                             <h5 class="mb-0 text-primary">Filtros de Búsqueda</h5>
                         </div>
@@ -559,6 +777,120 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
                                         </tr>
                                     </tbody>
                                 </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 2: Informe General del Curso -->
+                <div class="tab-pane fade" id="content-general" role="tabpanel">
+                    <div class="card shadow-sm border-0 mb-4">
+                        <div class="card-header bg-white border-bottom-0">
+                            <h5 class="mb-0 text-primary">Informe General del Curso</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">Curso</label>
+                                    <select class="form-select" id="gen_curso">
+                                        <option value="">Seleccione un curso</option>
+                                        <?php foreach ($cursos as $c): ?>
+                                            <option value="<?= $c['id_curso'] ?>"><?= htmlspecialchars($c['nombre']) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">Asignatura</label>
+                                    <select class="form-select" id="gen_asignatura" disabled>
+                                        <option value="">Todas las asignaturas</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">Año</label>
+                                    <select class="form-select" id="gen_anio">
+                                        <?php foreach ($anios_disponibles as $a): ?>
+                                            <option value="<?= $a ?>" <?= $a == $anio_seleccionado ? 'selected' : '' ?>><?= $a ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-bold">Mes</label>
+                                    <select class="form-select" id="gen_mes">
+                                        <option value="">Todos los meses</option>
+                                        <option value="3">Marzo</option>
+                                        <option value="4">Abril</option>
+                                        <option value="5">Mayo</option>
+                                        <option value="6">Junio</option>
+                                        <option value="7">Julio</option>
+                                        <option value="8">Agosto</option>
+                                        <option value="9">Septiembre</option>
+                                        <option value="10">Octubre</option>
+                                        <option value="11">Noviembre</option>
+                                        <option value="12">Diciembre</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="mt-3 d-flex gap-2">
+                                <button type="button" class="btn btn-primary" id="btnConsultarGeneral"><i class="bi bi-search me-1"></i> Generar Informe</button>
+                                <button type="button" class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer me-1"></i> Imprimir</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm border-0">
+                        <div class="card-body" id="contenedorGeneralResultados">
+                            <div class="text-center text-muted py-5">
+                                <i class="bi bi-people fs-1 d-block mb-2"></i>
+                                Seleccione los filtros para generar el informe general del curso.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 3: Rendimiento por Asignatura -->
+                <div class="tab-pane fade" id="content-rendimiento" role="tabpanel">
+                    <div class="card shadow-sm border-0 mb-4">
+                        <div class="card-header bg-white border-bottom-0">
+                            <h5 class="mb-0 text-primary">Rendimiento en Asignatura</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                                <div class="col-md-4">
+                                    <label class="form-label fw-bold">Curso</label>
+                                    <select class="form-select" id="rend_curso">
+                                        <option value="">Seleccione un curso</option>
+                                        <?php foreach ($cursos as $c): ?>
+                                            <option value="<?= $c['id_curso'] ?>"><?= htmlspecialchars($c['nombre']) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label fw-bold">Asignatura</label>
+                                    <select class="form-select" id="rend_asignatura" disabled>
+                                        <option value="">Todas las asignaturas</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label fw-bold">Año</label>
+                                    <select class="form-select" id="rend_anio">
+                                        <?php foreach ($anios_disponibles as $a): ?>
+                                            <option value="<?= $a ?>" <?= $a == $anio_seleccionado ? 'selected' : '' ?>><?= $a ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="mt-3 d-flex gap-2">
+                                <button type="button" class="btn btn-primary" id="btnConsultarRendimiento"><i class="bi bi-bar-chart me-1"></i> Consultar Rendimiento</button>
+                                <button type="button" class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer me-1"></i> Imprimir</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card shadow-sm border-0">
+                        <div class="card-body" id="contenedorRendimientoResultados">
+                            <div class="text-center text-muted py-5">
+                                <i class="bi bi-graph-up fs-1 d-block mb-2"></i>
+                                Seleccione curso y año para consultar el rendimiento semestral y anual.
                             </div>
                         </div>
                     </div>
@@ -1396,6 +1728,252 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
             }
         }
         
+        // --- JS para Informe General del Curso y Rendimiento por Asignatura ---
+        const genCurso = document.getElementById('gen_curso');
+        const genAsignatura = document.getElementById('gen_asignatura');
+        const genAnio = document.getElementById('gen_anio');
+        const genMes = document.getElementById('gen_mes');
+        const btnConsultarGeneral = document.getElementById('btnConsultarGeneral');
+        const contenedorGeneralResultados = document.getElementById('contenedorGeneralResultados');
+
+        const rendCurso = document.getElementById('rend_curso');
+        const rendAsignatura = document.getElementById('rend_asignatura');
+        const rendAnio = document.getElementById('rend_anio');
+        const btnConsultarRendimiento = document.getElementById('btnConsultarRendimiento');
+        const contenedorRendimientoResultados = document.getElementById('contenedorRendimientoResultados');
+
+        const cargarAsignaturasGeneric = (cursoId, selectTarget) => {
+            if (!cursoId) {
+                selectTarget.innerHTML = '<option value="">Todas las asignaturas</option>';
+                selectTarget.disabled = true;
+                return;
+            }
+            selectTarget.innerHTML = '<option value="">Cargando asignaturas...</option>';
+            selectTarget.disabled = true;
+
+            const formData = new FormData();
+            formData.append('curso_id', cursoId);
+
+            fetch('informes.php', {
+                method: 'POST',
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                selectTarget.innerHTML = '<option value="">Todas las asignaturas</option>';
+                if (Array.isArray(data)) {
+                    data.forEach(asig => {
+                        const opt = document.createElement('option');
+                        opt.value = asig.id_asignatura;
+                        opt.textContent = asig.nombre;
+                        selectTarget.appendChild(opt);
+                    });
+                }
+                selectTarget.disabled = false;
+            })
+            .catch(() => {
+                selectTarget.innerHTML = '<option value="">Todas las asignaturas</option>';
+                selectTarget.disabled = false;
+            });
+        };
+
+        if (genCurso) {
+            genCurso.addEventListener('change', function() {
+                cargarAsignaturasGeneric(this.value, genAsignatura);
+            });
+        }
+
+        if (rendCurso) {
+            rendCurso.addEventListener('change', function() {
+                cargarAsignaturasGeneric(this.value, rendAsignatura);
+            });
+        }
+
+        if (btnConsultarGeneral) {
+            btnConsultarGeneral.addEventListener('click', function() {
+                const cursoId = genCurso ? genCurso.value : '';
+                if (!cursoId) {
+                    Swal.fire('Atención', 'Seleccione un curso para continuar', 'warning');
+                    return;
+                }
+
+                contenedorGeneralResultados.innerHTML = `
+                    <div class="text-center py-5">
+                        <div class="spinner-border text-primary" role="status"></div>
+                        <p class="mt-2 text-muted">Generando informe general del curso...</p>
+                    </div>
+                `;
+
+                const formData = new FormData();
+                formData.append('accion_informe', 'obtener_informe_general');
+                formData.append('curso_id', cursoId);
+                formData.append('asignatura_id', genAsignatura ? genAsignatura.value : '');
+                formData.append('anio', genAnio ? genAnio.value : '');
+                formData.append('mes', genMes ? genMes.value : '');
+
+                fetch('informes.php', {
+                    method: 'POST',
+                    body: formData
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (!data.success) {
+                        contenedorGeneralResultados.innerHTML = `<div class="alert alert-danger">${data.error || 'Error al generar informe'}</div>`;
+                        return;
+                    }
+
+                    const resm = data.resumen || {};
+                    const htmlCards = `
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-3">
+                                <div class="card bg-light border-0">
+                                    <div class="card-body text-center p-3">
+                                        <div class="fs-4 fw-bold text-primary">${resm.total_estudiantes || 0}</div>
+                                        <div class="small text-muted">Total Estudiantes</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="card bg-light border-0">
+                                    <div class="card-body text-center p-3">
+                                        <div class="fs-4 fw-bold text-success">${resm.evaluados || 0}</div>
+                                        <div class="small text-muted">Con Evaluación</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="card bg-light border-0">
+                                    <div class="card-body text-center p-3">
+                                        <div class="fs-4 fw-bold text-warning">${resm.sin_datos || 0}</div>
+                                        <div class="small text-muted">Sin Datos</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="card bg-light border-0">
+                                    <div class="card-body text-center p-3">
+                                        <div class="fs-4 fw-bold text-dark">${resm.promedio_curso || 'Sin datos'}</div>
+                                        <div class="small text-muted">Promedio del Curso</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+
+                    let htmlTabla = `
+                        <div class="table-responsive">
+                            <table class="table table-striped table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th style="width: 50px;">N°</th>
+                                        <th>RUT</th>
+                                        <th>Nombre Completo</th>
+                                        <th>Estado</th>
+                                        <th class="text-center">Promedio / Nota</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                    `;
+
+                    if (!data.filas || data.filas.length === 0) {
+                        htmlTabla += `<tr><td colspan="5" class="text-center py-4 text-muted">No se encontraron estudiantes para este filtro.</td></tr>`;
+                    } else {
+                        data.filas.forEach(f => {
+                            let badgeState = '<span class="badge bg-success">Activo</span>';
+                            if (f.estado === 'Deshabilitado') badgeState = '<span class="badge bg-danger">Deshabilitado</span>';
+                            if (f.estado === 'Asincrónico') badgeState = '<span class="badge bg-warning text-dark">Asincrónico</span>';
+
+                            htmlTabla += `
+                                <tr>
+                                    <td>${f.num}</td>
+                                    <td>${f.rut || '-'}</td>
+                                    <td class="fw-bold">${f.nombre}</td>
+                                    <td>${badgeState}</td>
+                                    <td class="text-center fw-bold fs-6">${f.nota}</td>
+                                </tr>
+                            `;
+                        });
+                    }
+
+                    htmlTabla += `</tbody></table></div>`;
+                    contenedorGeneralResultados.innerHTML = htmlCards + htmlTabla;
+                })
+                .catch(err => {
+                    contenedorGeneralResultados.innerHTML = `<div class="alert alert-danger">Error de comunicación: ${err.message}</div>`;
+                });
+            });
+        }
+
+        if (btnConsultarRendimiento) {
+            btnConsultarRendimiento.addEventListener('click', function() {
+                const cursoId = rendCurso ? rendCurso.value : '';
+                if (!cursoId) {
+                    Swal.fire('Atención', 'Seleccione un curso para continuar', 'warning');
+                    return;
+                }
+
+                contenedorRendimientoResultados.innerHTML = `
+                    <div class="text-center py-5">
+                        <div class="spinner-border text-primary" role="status"></div>
+                        <p class="mt-2 text-muted">Consultando rendimiento por asignatura...</p>
+                    </div>
+                `;
+
+                const formData = new FormData();
+                formData.append('accion_informe', 'obtener_rendimiento_asignatura');
+                formData.append('curso_id', cursoId);
+                formData.append('asignatura_id', rendAsignatura ? rendAsignatura.value : '');
+                formData.append('anio', rendAnio ? rendAnio.value : '');
+
+                fetch('informes.php', {
+                    method: 'POST',
+                    body: formData
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (!data.success) {
+                        contenedorRendimientoResultados.innerHTML = `<div class="alert alert-danger">${data.error || 'Error al obtener rendimiento'}</div>`;
+                        return;
+                    }
+
+                    let htmlTabla = `
+                        <div class="table-responsive">
+                            <table class="table table-bordered table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Nombre del Estudiante</th>
+                                        <th class="text-center" style="width: 150px;">Semestre 1</th>
+                                        <th class="text-center" style="width: 150px;">Semestre 2</th>
+                                        <th class="text-center bg-primary text-white" style="width: 150px;">Anual</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                    `;
+
+                    if (!data.filas || data.filas.length === 0) {
+                        htmlTabla += `<tr><td colspan="4" class="text-center py-4 text-muted">No hay datos de rendimiento registrados.</td></tr>`;
+                    } else {
+                        data.filas.forEach(f => {
+                            htmlTabla += `
+                                <tr>
+                                    <td class="fw-bold">${f.nombre}</td>
+                                    <td class="text-center">${f.semestre1}</td>
+                                    <td class="text-center">${f.semestre2}</td>
+                                    <td class="text-center fw-bold text-primary">${f.anual}</td>
+                                </tr>
+                            `;
+                        });
+                    }
+
+                    htmlTabla += `</tbody></table></div>`;
+                    contenedorRendimientoResultados.innerHTML = htmlTabla;
+                })
+                .catch(err => {
+                    contenedorRendimientoResultados.innerHTML = `<div class="alert alert-danger">Error de comunicación: ${err.message}</div>`;
+                });
+            });
+        }
+
         // Event listener para el botón de imprimir del modal (usa el mismo código que la tabla)
         document.addEventListener('DOMContentLoaded', function() {
             // Delegación de eventos para el botón del modal

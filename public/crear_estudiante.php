@@ -163,9 +163,10 @@ include 'includes/header.php';
                                     <tr>
                                         <th>RUT</th>
                                         <th>Nombre Completo</th>
+                                        <th>Estado / Tipo</th>
                                         <th>Asignaturas Asignadas</th>
                                         <?php if ($isAdmin): ?>
-                                            <th width="90">Acciones</th>
+                                            <th width="220">Acciones</th>
                                         <?php endif; ?>
                                     </tr>
                                 </thead>
@@ -432,23 +433,85 @@ $(document).ready(function() {
                         response.data.forEach(estudiante => {
                             const asignaturasCount = estudiante.asignaturas_count ?? 0;
                             const asignaturasTitle = escapeAttr(estudiante.asignaturas || '');
-                            const actionCell = ACT_CAN_EDIT ? `
-                                <td>
-                                    <button class="btn btn-sm btn-info editar-estudiante" 
+                            const isActivo = parseInt(estudiante.estado, 10) === 1;
+                            const isAsincronico = parseInt(estudiante.asincronico, 10) === 1;
+
+                            let badgeEstado = '';
+                            if (!isActivo) {
+                                badgeEstado = '<span class="badge bg-danger"><i class="bi bi-person-x"></i> Deshabilitado</span>';
+                            } else if (isAsincronico) {
+                                badgeEstado = '<span class="badge bg-warning text-dark"><i class="bi bi-laptop"></i> Asincrónico</span>';
+                            } else {
+                                badgeEstado = '<span class="badge bg-success"><i class="bi bi-person-check"></i> Activo</span>';
+                            }
+
+                            let rowClass = '';
+                            if (!isActivo) {
+                                rowClass = 'table-secondary text-muted text-decoration-line-through';
+                            }
+
+                            let actionBtns = '';
+                            if (ACT_CAN_EDIT) {
+                                actionBtns += `
+                                    <button class="btn btn-sm btn-info me-1 editar-estudiante"
                                             data-id="${estudiante.id_alumno}" 
                                             data-rut="${estudiante.rut}" 
                                             data-nombres="${estudiante.nombres}" 
                                             data-apellidos="${estudiante.apellidos}" 
                                             data-curso="${estudiante.id_curso}" 
-                                            title="Ver / Editar curso">
-                                        <i class="bi bi-eye"></i>
+                                            title="Editar">
+                                        <i class="bi bi-pencil"></i>
                                     </button>
-                                </td>
-                            ` : '';
+                                `;
+
+                                if (isActivo) {
+                                    actionBtns += `
+                                        <button class="btn btn-sm btn-outline-danger me-1 deshabilitar-estudiante"
+                                                data-id="${estudiante.id_alumno}"
+                                                data-nombre="${escapeAttr(estudiante.nombres + ' ' + estudiante.apellidos)}"
+                                                title="Deshabilitar estudiante">
+                                            <i class="bi bi-person-x"></i> Deshabilitar
+                                        </button>
+                                    `;
+                                    if (!isAsincronico) {
+                                        actionBtns += `
+                                            <button class="btn btn-sm btn-outline-warning marcar-asincronico"
+                                                    data-id="${estudiante.id_alumno}"
+                                                    data-nombre="${escapeAttr(estudiante.nombres + ' ' + estudiante.apellidos)}"
+                                                    data-asincronico="1"
+                                                    title="Marcar como Asincrónico">
+                                                <i class="bi bi-laptop"></i> Asincrónico
+                                            </button>
+                                        `;
+                                    } else {
+                                        actionBtns += `
+                                            <button class="btn btn-sm btn-outline-secondary marcar-asincronico"
+                                                    data-id="${estudiante.id_alumno}"
+                                                    data-nombre="${escapeAttr(estudiante.nombres + ' ' + estudiante.apellidos)}"
+                                                    data-asincronico="0"
+                                                    title="Marcar como Presencial">
+                                                <i class="bi bi-person-workspace"></i> Presencial
+                                            </button>
+                                        `;
+                                    }
+                                } else {
+                                    actionBtns += `
+                                        <button class="btn btn-sm btn-outline-success habilitar-estudiante"
+                                                data-id="${estudiante.id_alumno}"
+                                                data-nombre="${escapeAttr(estudiante.nombres + ' ' + estudiante.apellidos)}"
+                                                title="Habilitar estudiante">
+                                            <i class="bi bi-person-check"></i> Habilitar
+                                        </button>
+                                    `;
+                                }
+                            }
+
+                            const actionCell = ACT_CAN_EDIT ? `<td>${actionBtns}</td>` : '';
                             html += `
-                                <tr>
+                                <tr class="${rowClass}">
                                     <td>${estudiante.rut}</td>
                                     <td>${estudiante.apellidos}, ${estudiante.nombres}</td>
+                                    <td>${badgeEstado}</td>
                                     <td title="${asignaturasTitle}">${asignaturasCount} asignaturas</td>
                                     ${actionCell}
                                 </tr>
@@ -476,6 +539,106 @@ $(document).ready(function() {
                         </td>
                     </tr>
                 `);
+            }
+        });
+    });
+
+    const cambiarEstadoEstudianteAjax = (idAlumno, estado, asincronico, motivo = '') => {
+        Swal.fire({
+            title: 'Procesando...',
+            text: 'Por favor espere',
+            allowOutsideClick: false,
+            didOpen: () => { Swal.showLoading(); }
+        });
+
+        $.ajax({
+            url: 'cambiar_estado_estudiante.php',
+            method: 'POST',
+            data: {
+                id_alumno: idAlumno,
+                estado: estado,
+                asincronico: asincronico,
+                motivo: motivo
+            },
+            dataType: 'json',
+            success: function(resp) {
+                if (resp && resp.success) {
+                    Swal.fire('Éxito', resp.message || 'Estado actualizado correctamente', 'success');
+                    $('#curso_filtro_asignaciones').trigger('change');
+                } else {
+                    Swal.fire('Error', (resp && resp.error) ? resp.error : 'No se pudo actualizar el estado', 'error');
+                }
+            },
+            error: function() {
+                Swal.fire('Error', 'Error de conexión con el servidor', 'error');
+            }
+        });
+    };
+
+    // Deshabilitar estudiante
+    $(document).on('click', '.deshabilitar-estudiante', function() {
+        const id = $(this).data('id');
+        const nombre = $(this).data('nombre');
+
+        Swal.fire({
+            title: '¿Deshabilitar a ' + nombre + '?',
+            text: 'El estudiante conservará sus registros anteriores pero no podrá ser evaluado.',
+            icon: 'warning',
+            input: 'text',
+            inputPlaceholder: 'Motivo opcional de deshabilitación',
+            showCancelButton: true,
+            confirmButtonColor: '#d33',
+            confirmButtonText: 'Sí, deshabilitar',
+            cancelButtonText: 'Cancelar'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                cambiarEstadoEstudianteAjax(id, 0, 0, result.value || '');
+            }
+        });
+    });
+
+    // Habilitar estudiante
+    $(document).on('click', '.habilitar-estudiante', function() {
+        const id = $(this).data('id');
+        const nombre = $(this).data('nombre');
+
+        Swal.fire({
+            title: '¿Habilitar a ' + nombre + '?',
+            text: 'El estudiante volverá a estar activo en el curso.',
+            icon: 'question',
+            input: 'text',
+            inputPlaceholder: 'Motivo opcional de habilitación',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, habilitar',
+            cancelButtonText: 'Cancelar'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                cambiarEstadoEstudianteAjax(id, 1, 0, result.value || '');
+            }
+        });
+    });
+
+    // Marcar/Desmarcar como Asincrónico
+    $(document).on('click', '.marcar-asincronico', function() {
+        const id = $(this).data('id');
+        const nombre = $(this).data('nombre');
+        const nuevoAsincronico = parseInt($(this).data('asincronico'), 10);
+
+        const accionText = nuevoAsincronico === 1 ? 'marcar como Asincrónico' : 'marcar como Presencial';
+        const msgText = nuevoAsincronico === 1
+            ? 'Los estudiantes asincrónicos solo rinden pruebas y no son evaluados en actitudinales.'
+            : 'El estudiante volverá a ser evaluado en actitudinales.';
+
+        Swal.fire({
+            title: '¿Desea ' + accionText + ' a ' + nombre + '?',
+            text: msgText,
+            icon: 'info',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, confirmar',
+            cancelButtonText: 'Cancelar'
+        }).then((result) => {
+            if (result.isConfirmed) {
+                cambiarEstadoEstudianteAjax(id, 1, nuevoAsincronico, '');
             }
         });
     });

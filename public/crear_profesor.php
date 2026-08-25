@@ -34,12 +34,12 @@ include 'includes/header.php';
 
 <style>
     #tablaProfesores { width: 100%; table-layout: fixed; }
-    #tablaProfesores th:nth-child(1), #tablaProfesores td:nth-child(1) { width: 120px; }
-    #tablaProfesores th:nth-child(2), #tablaProfesores td:nth-child(2) { width: 190px; }
-    #tablaProfesores th:nth-child(3), #tablaProfesores td:nth-child(3) { width: 190px; }
-    #tablaProfesores th:nth-child(4), #tablaProfesores td:nth-child(4) { width: 240px; }
-    #tablaProfesores th:nth-child(6), #tablaProfesores td:nth-child(6) { width: 130px; }
-    #tablaProfesores .acciones-cell { min-width: 110px; }
+    #tablaProfesores th:nth-child(1), #tablaProfesores td:nth-child(1) { width: 110px; }
+    #tablaProfesores th:nth-child(2), #tablaProfesores td:nth-child(2) { width: 160px; }
+    #tablaProfesores th:nth-child(3), #tablaProfesores td:nth-child(3) { width: 160px; }
+    #tablaProfesores th:nth-child(4), #tablaProfesores td:nth-child(4) { width: 200px; }
+    #tablaProfesores th:nth-child(5), #tablaProfesores td:nth-child(5) { width: 110px; }
+    #tablaProfesores .acciones-cell { min-width: 140px; }
     #tablaProfesores .acciones-wrap { display: inline-flex; flex-wrap: wrap; gap: 0.35rem; justify-content: center; }
     #tablaProfesores .acciones-wrap .btn { flex: 0 0 auto; }
     #tablaProfesores .asignaciones-cell { white-space: nowrap; overflow-x: auto; }
@@ -158,6 +158,7 @@ include 'includes/header.php';
                                         <th>Nombres</th>
                                         <th>Apellidos</th>
                                         <th>Email</th>
+                                        <th>Estado</th>
                                         <th>Asignaciones</th>
                                         <th class="text-center">Acciones</th>
                                     </tr>
@@ -165,7 +166,9 @@ include 'includes/header.php';
                                 <tbody>
                                     <?php
                                     try {
-                                        $query = "SELECT p.id_profesor, p.rut, p.nombres, p.apellidos, u.email 
+                                        $hasEstado = dbColumnExists($conexion, 'usuarios', 'estado');
+                                        $selectEstado = $hasEstado ? ', u.estado' : ', 1 AS estado';
+                                        $query = "SELECT p.id_profesor, p.rut, p.nombres, p.apellidos, u.email{$selectEstado}
                                                  FROM profesores p 
                                                  INNER JOIN usuarios u ON p.id_usuario = u.id_usuario 
                                                  ORDER BY p.apellidos, p.nombres";
@@ -178,15 +181,23 @@ include 'includes/header.php';
                                             foreach ($profesores as $row) {
                                                 $nombresProfesor = (string)($row['nombres'] ?? '');
                                                 $apellidosProfesor = (string)($row['apellidos'] ?? '');
+                                                $isActivo = (int)($row['estado'] ?? 1) === 1;
+
                                                 if (function_exists('act_fix_mojibake')) {
                                                     $nombresProfesor = act_fix_mojibake($nombresProfesor);
                                                     $apellidosProfesor = act_fix_mojibake($apellidosProfesor);
                                                 }
-                                                echo '<tr data-profesor-id="'.$row['id_profesor'].'">';
+                                                $rowClass = $isActivo ? '' : 'table-secondary text-muted text-decoration-line-through';
+                                                $badgeEstado = $isActivo
+                                                    ? '<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Activo</span>'
+                                                    : '<span class="badge bg-danger"><i class="bi bi-x-circle me-1"></i>Deshabilitado</span>';
+
+                                                echo '<tr class="'.$rowClass.'" data-profesor-id="'.$row['id_profesor'].'">';
                                                 echo '<td>'.htmlspecialchars($row['rut']).'</td>';
                                                 echo '<td>'.htmlspecialchars($nombresProfesor).'</td>';
                                                 echo '<td>'.htmlspecialchars($apellidosProfesor).'</td>';
                                                 echo '<td>'.htmlspecialchars($row['email']).'</td>';
+                                                echo '<td>'.$badgeEstado.'</td>';
                                                 echo '<td class="small text-wrap asignaciones-cell">';
                                                 
                                                 // Consultar asignaciones del profesor
@@ -224,8 +235,25 @@ include 'includes/header.php';
                                                                     data-bs-toggle="tooltip" 
                                                                     title="Editar">
                                                                 <i class="bi bi-pencil"></i>
-                                                            </button>
-                                                            <button type="button" 
+                                                            </button>';
+                                                if ($isActivo) {
+                                                    echo '<button type="button"
+                                                                  class="btn btn-outline-warning"
+                                                                  onclick="cambiarEstadoProfesorModal('.$row['id_profesor'].', 0, \''.htmlspecialchars($nombresProfesor.' '.$apellidosProfesor, ENT_QUOTES).'\')"
+                                                                  data-bs-toggle="tooltip"
+                                                                  title="Deshabilitar funcionario">
+                                                              <i class="bi bi-person-x"></i>
+                                                          </button>';
+                                                } else {
+                                                    echo '<button type="button"
+                                                                  class="btn btn-outline-success"
+                                                                  onclick="cambiarEstadoProfesorModal('.$row['id_profesor'].', 1, \''.htmlspecialchars($nombresProfesor.' '.$apellidosProfesor, ENT_QUOTES).'\')"
+                                                                  data-bs-toggle="tooltip"
+                                                                  title="Habilitar funcionario">
+                                                              <i class="bi bi-person-check"></i>
+                                                          </button>';
+                                                }
+                                                echo '  <button type="button"
                                                                     class="btn btn-outline-danger" 
                                                                     onclick="eliminarProfesor('.$row['id_profesor'].')"
                                                                     data-bs-toggle="tooltip" 
@@ -237,10 +265,10 @@ include 'includes/header.php';
                                                 echo '</tr>';
                                             }
                                         } else {
-                                            echo '<tr><td colspan="6" class="text-center text-muted py-3">No hay profesores registrados</td></tr>';
+                                            echo '<tr><td colspan="7" class="text-center text-muted py-3">No hay profesores registrados</td></tr>';
                                         }
                                     } catch (PDOException $e) {
-                                        echo '<tr><td colspan="6" class="text-center text-danger">Error al cargar datos: '.$e->getMessage().'</td></tr>';
+                                        echo '<tr><td colspan="7" class="text-center text-danger">Error al cargar datos: '.$e->getMessage().'</td></tr>';
                                     }
                                     ?>
                                 </tbody>
@@ -645,6 +673,63 @@ function guardarEdicionProfesor() {
         },
         error: function() {
              Swal.fire('Error', 'Error de comunicación', 'error');
+        }
+    });
+}
+
+function cambiarEstadoProfesorModal(idProfesor, nuevoEstado, nombreProfesor) {
+    const accionText = nuevoEstado === 1 ? 'habilitar' : 'deshabilitar';
+    const msgText = nuevoEstado === 1
+        ? 'El funcionario podrá volver a ingresar al sistema y realizar sus operaciones.'
+        : 'Un funcionario deshabilitado no podrá iniciar sesión ni realizar operaciones protegidas.';
+
+    Swal.fire({
+        title: '¿Desea ' + accionText + ' a ' + nombreProfesor + '?',
+        text: msgText,
+        icon: nuevoEstado === 1 ? 'question' : 'warning',
+        input: 'text',
+        inputPlaceholder: 'Motivo opcional',
+        showCancelButton: true,
+        confirmButtonColor: nuevoEstado === 1 ? '#198754' : '#ffc107',
+        confirmButtonText: 'Sí, ' + accionText,
+        cancelButtonText: 'Cancelar'
+    }).then((result) => {
+        if (result.isConfirmed) {
+            Swal.fire({
+                title: 'Procesando...',
+                text: 'Por favor espere',
+                allowOutsideClick: false,
+                didOpen: () => { Swal.showLoading(); }
+            });
+
+            $.ajax({
+                url: 'cambiar_estado_funcionario.php',
+                type: 'POST',
+                data: {
+                    id_profesor: idProfesor,
+                    estado: nuevoEstado,
+                    motivo: result.value || ''
+                },
+                dataType: 'json',
+                success: function(resp) {
+                    if (resp && resp.success) {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Éxito',
+                            text: resp.message || 'Estado actualizado correctamente',
+                            timer: 1500,
+                            showConfirmButton: false
+                        }).then(() => {
+                            location.reload();
+                        });
+                    } else {
+                        Swal.fire('Error', (resp && resp.error) ? resp.error : 'No se pudo actualizar el estado', 'error');
+                    }
+                },
+                error: function() {
+                    Swal.fire('Error', 'Error de comunicación con el servidor', 'error');
+                }
+            });
         }
     });
 }

@@ -930,8 +930,69 @@ function isMaintenanceActive(PDO $db): bool {
     return (int)($s['mantenimiento_activo'] ?? 0) === 1;
 }
 
+function checkUserActiveSessionGate(): void {
+    if (PHP_SAPI === 'cli') return;
+    if (session_status() !== PHP_SESSION_ACTIVE) return;
+    $userId = (int)($_SESSION['user_id'] ?? 0);
+    if ($userId <= 0) return;
+
+    try {
+        $db = getDatabaseConnection();
+        if (!dbTableExists($db, 'usuarios') || !dbColumnExists($db, 'usuarios', 'estado')) return;
+
+        $stmt = $db->prepare("SELECT estado FROM usuarios WHERE id_usuario = :id LIMIT 1");
+        $stmt->execute([':id' => $userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if ($row && isset($row['estado']) && (int)$row['estado'] === 0) {
+            // Usuario deshabilitado
+            $_SESSION = [];
+            if (ini_get("session.use_cookies")) {
+                $params = session_get_cookie_params();
+                setcookie(session_name(), '', time() - 42000,
+                    $params["path"], $params["domain"],
+                    $params["secure"], $params["httponly"]
+                );
+            }
+            session_destroy();
+
+            $isAjax = isset($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower((string)$_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+            $accept = strtolower((string)($_SERVER['HTTP_ACCEPT'] ?? ''));
+            $wantsJson = str_contains($accept, 'application/json') || str_contains($accept, 'text/json');
+
+            if ($isAjax || $wantsJson) {
+                http_response_code(403);
+                header('Content-Type: application/json; charset=UTF-8');
+                echo json_encode([
+                    'success' => false,
+                    'error' => 'Su cuenta ha sido deshabilitada. Contacte al administrador.',
+                    'disabled' => true
+                ]);
+                exit;
+            }
+
+            $scriptName = (string)($_SERVER['SCRIPT_NAME'] ?? '');
+            $publicRoot = '';
+            $pos = strpos($scriptName, '/public/');
+            if ($pos !== false) {
+                $publicRoot = substr($scriptName, 0, $pos + strlen('/public'));
+            } else {
+                $publicRoot = rtrim(str_replace('\\', '/', dirname($scriptName)), '/');
+            }
+            if ($publicRoot === '') $publicRoot = '/';
+            $loginUrl = rtrim($publicRoot, '/') . '/index.php?error=cuenta_deshabilitada';
+
+            header('Location: ' . $loginUrl);
+            exit;
+        }
+    } catch (Throwable $e) {
+    }
+}
+
 function enforceMaintenanceGate(): void {
     if (PHP_SAPI === 'cli') return;
+    checkUserActiveSessionGate();
+
     if (defined('ACT_DISABLE_MAINTENANCE_GATE') && (bool)constant('ACT_DISABLE_MAINTENANCE_GATE')) return;
     if (!isset($_SERVER['SCRIPT_NAME'])) return;
 
