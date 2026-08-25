@@ -1,0 +1,1094 @@
+<?php
+session_start();
+$pagina = 'tbl_notas';
+$ruta_assets = ''; // La ruta base para los assets
+
+// Botón para generar informe histórico
+
+if (!isset($_SESSION['user_id'])) {
+    header("Location: index.php");
+    exit;
+}
+
+$username = $_SESSION['username'] ?? 'Invitado';
+
+require_once '../config/database.php';
+
+try {
+    $conexion = getDatabaseConnection();
+
+    $stmt = $conexion->prepare("
+        SELECT u.id_rol, p.id_profesor 
+        FROM usuarios u 
+        LEFT JOIN profesores p ON p.id_usuario = u.id_usuario 
+        WHERE u.id_usuario = :user_id
+    ");
+    $stmt->execute(['user_id' => $_SESSION['user_id']]);
+    $usuario = $stmt->fetch(PDO::FETCH_ASSOC);
+    
+    $rol_usuario = $usuario['id_rol'];
+    $id_profesor = $usuario['id_profesor'];
+
+    if ($rol_usuario == 1 || $rol_usuario == 2) {
+        $query_cursos = "SELECT DISTINCT c.id_curso, c.nombre FROM cursos c ORDER BY c.nombre";
+        $stmt = $conexion->query($query_cursos);
+    } else {
+        $query_cursos = "
+            SELECT DISTINCT c.id_curso, c.nombre 
+            FROM cursos c 
+            INNER JOIN profesor_curso_asignatura pca ON c.id_curso = pca.id_curso 
+            INNER JOIN profesores p ON pca.id_profesor = p.id_profesor 
+            INNER JOIN usuarios u ON p.id_usuario = u.id_usuario 
+            WHERE u.id_usuario = :user_id 
+            ORDER BY c.nombre
+        ";
+        $stmt = $conexion->prepare($query_cursos);
+        $stmt->execute(['user_id' => $_SESSION['user_id']]);
+    }
+    $cursos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+} catch (PDOException $e) {
+    die("Error de conexión: " . $e->getMessage());
+}
+
+if (isset($_POST['curso_id'])) {
+    try {
+        $curso_id = $_POST['curso_id'];
+        $profesor_id = $_POST['profesor_id'];
+        
+        if ($rol_usuario == 1 || $rol_usuario == 2) {
+            $query_asignaturas = "
+                SELECT DISTINCT a.id_asignatura, a.nombre 
+                FROM asignaturas a
+                INNER JOIN profesor_curso_asignatura pca ON a.id_asignatura = pca.id_asignatura
+                WHERE pca.id_curso = :curso_id
+                ORDER BY a.nombre
+            ";
+            $stmt = $conexion->prepare($query_asignaturas);
+            $stmt->execute(['curso_id' => $curso_id]);
+        } else {
+            $query_asignaturas = "
+                SELECT DISTINCT a.id_asignatura, a.nombre 
+                FROM asignaturas a
+                INNER JOIN profesor_curso_asignatura pca ON a.id_asignatura = pca.id_asignatura
+                WHERE pca.id_curso = :curso_id 
+                AND pca.id_profesor = :profesor_id
+                ORDER BY a.nombre
+            ";
+            $stmt = $conexion->prepare($query_asignaturas);
+            $stmt->execute([
+                'curso_id' => $curso_id,
+                'profesor_id' => $profesor_id
+            ]);
+        }
+        
+        $asignaturas = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        header('Content-Type: application/json');
+        echo json_encode($asignaturas);
+        exit;
+    } catch (PDOException $e) {
+        header('Content-Type: application/json');
+        echo json_encode(['error' => $e->getMessage()]);
+        exit;
+    }
+}
+
+if (isset($_POST['buscar_estudiantes'])) {
+    try {
+        $curso_id = $_POST['curso_id'];
+        $asignatura_id = $_POST['asignatura_id'];
+        $mes = $_POST['mes'];
+        
+        if ($rol_usuario == 3) {
+            $stmt = $conexion->prepare("
+                SELECT COUNT(*) 
+                FROM profesor_curso_asignatura 
+                WHERE id_profesor = :id_profesor 
+                AND id_curso = :curso_id 
+                AND id_asignatura = :asignatura_id
+            ");
+            $stmt->execute([
+                'id_profesor' => $id_profesor,
+                'curso_id' => $curso_id,
+                'asignatura_id' => $asignatura_id
+            ]);
+            if ($stmt->fetchColumn() == 0) {
+                throw new Exception('No tiene acceso a este curso o asignatura');
+            }
+        }
+        
+        $query_estudiantes = "
+            SELECT DISTINCT
+                a.id_alumno, 
+                a.nombres, 
+                a.apellidos,
+                a.estado,
+                asig.nombre as nombre_asignatura,
+                :mes as mes,
+                (SELECT promedio_final 
+                FROM evaluaciones_alumnos ev 
+                WHERE ev.id_alumno = a.id_alumno 
+                AND ev.id_asignatura = :asignatura_id 
+                AND ev.mes = :mes 
+                AND ev.id_curso = :curso_id
+                LIMIT 1) as nota
+            FROM alumnos a
+            INNER JOIN estudiante_asignatura ea ON a.id_alumno = ea.id_alumno
+            INNER JOIN asignaturas asig ON ea.id_asignatura = asig.id_asignatura
+            WHERE a.id_curso = :curso_id
+            AND ea.id_asignatura = :asignatura_id
+            ORDER BY a.apellidos, a.nombres";
+        
+        $stmt = $conexion->prepare($query_estudiantes);
+        $stmt->execute([
+            'curso_id' => $curso_id,
+            'asignatura_id' => $asignatura_id,
+            'mes' => $mes
+        ]);
+        
+        $estudiantes = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        
+        $meses = [
+            1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril',
+            5 => 'Mayo', 6 => 'Junio', 7 => 'Julio', 8 => 'Agosto',
+            9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'
+        ];
+        
+        foreach ($estudiantes as &$estudiante) {
+            $estudiante['nombre_mes'] = $meses[$mes];
+        }
+        
+        if (empty($estudiantes)) {
+            echo json_encode(['message' => 'No se encontraron estudiantes para el curso y asignatura seleccionados']);
+            exit;
+        }
+        
+        echo json_encode($estudiantes);
+        exit;
+        
+    } catch (PDOException $e) {
+        error_log("Error en la consulta: " . $e->getMessage());
+        echo json_encode(['error' => 'Error en la base de datos: ' . $e->getMessage()]);
+        exit;
+    }
+}
+?>
+
+<?php include 'includes/header.php'; ?>
+
+<?php 
+if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
+    include 'includes/navbar_profesor.php';
+} else {
+    include 'includes/navbar.php';
+}
+?>
+
+<!DOCTYPE html>
+<html lang="en">
+<body class="">
+    <div class="loader-bg">
+        <div class="loader-track">
+            <div class="loader-fill"></div>
+        </div>
+    </div>
+
+    <section class="pcoded-main-container">
+        <div class="pcoded-content">
+            <div class="page-header">
+                <div class="page-block">
+                    <div class="row align-items-center">
+                        <div class="col-md-12">
+                            <div class="page-header-title">
+                                <h5 class="m-b-10">Evaluar Estudiantes</h5>
+                            </div>
+                            <ul class="breadcrumb">
+                                <li class="breadcrumb-item"><a href="index.html"><i class="feather icon-home"></i></a></li>
+                                <li class="breadcrumb-item"><a href="#!">Ingresar Notas</a></li>
+                                <li class="breadcrumb-item"><a href="#!">Evaluar Estudiantes</a></li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row">
+                <div class="col-md-12">
+                    <div class="card">
+                        <div class="card-header">
+                            <h4 class="card-title">Evaluación Indicadores Actitudinales</h4>
+                        </div>
+                        <div class="card-body">
+                            
+                            <form id="formFiltros">
+                                <div class="row mb-4">
+                                    <div class="col-md-4">
+                                        <div class="form-group">
+                                            <label for="curso">Curso:</label>
+                                            <select class="form-control" id="curso" name="curso">
+                                                <option value="">Seleccione un curso</option>
+                                                <?php foreach ($cursos as $curso): ?>
+                                                    <option value="<?php echo htmlspecialchars($curso['id_curso']); ?>">
+                                                        <?php echo htmlspecialchars($curso['nombre']); ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="form-group">
+                                            <label for="asignatura">Asignatura:</label>
+                                            <select class="form-control" id="asignatura" name="asignatura">
+                                                <option value="">Seleccione una asignatura</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="form-group">
+                                            <label for="mes">Mes:</label>
+                                            <select class="form-control" id="mes" name="mes">
+                                                <option value="">Seleccione un mes</option>
+                                                <?php
+                                                try {
+                                                    $stmt_meses = $conexion->prepare("SELECT mes FROM configuracion_meses WHERE estado = 1 ORDER BY mes");
+                                                    $stmt_meses->execute();
+                                                    
+                                                    $nombres_meses = array(
+                                                        1 => "Enero", 2 => "Febrero", 3 => "Marzo",
+                                                        4 => "Abril", 5 => "Mayo", 6 => "Junio",
+                                                        7 => "Julio", 8 => "Agosto", 9 => "Septiembre",
+                                                        10 => "Octubre", 11 => "Noviembre", 12 => "Diciembre"
+                                                    );
+                                                    
+                                                    while ($row_mes = $stmt_meses->fetch(PDO::FETCH_ASSOC)) {
+                                                        $mes_num = $row_mes['mes'];
+                                                        $mes_nombre = $nombres_meses[$mes_num];
+                                                        $selected = (isset($_POST['mes']) && $_POST['mes'] == $mes_num) ? 'selected' : '';
+                                                        echo "<option value='{$mes_num}' {$selected}>{$mes_nombre}</option>";
+                                                    }
+                                                } catch (PDOException $e) {
+                                                    echo "<option value=''>Error al cargar los meses</option>";
+                                                }
+                                                ?>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </form>
+
+                            <div class="table-responsive">
+                                <table class="table table-bordered table-hover">
+                                    <thead class="thead-light">
+                                        <tr>
+                                            <th>Nombre del Alumno</th>
+                                            <th>Asignatura</th>
+                                            <th>Mes</th>
+                                            <th>Nota</th>
+                                            <th>Acciones</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="lista-alumnos-asignatura">
+                                        <tr>
+                                            <td colspan="5" class="text-center">Seleccione un curso, una asignatura y un mes para ver los estudiantes</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Modal Evaluación de Indicadores -->
+    <div class="modal fade" id="modalNotas" tabindex="-1" aria-labelledby="modalNotasLabel" aria-hidden="true">
+      <div class="modal-dialog modal-xl">
+        <div class="modal-content">
+          <div class="modal-header" style="background-color: #f8f9fa;">
+            <h5 class="modal-title" id="modalNotasLabel">
+              Evaluación de Indicadores:
+              <span id="nombre-estudiante-modal" style="color: #4680ff; font-weight: bold; margin-left: 10px;"></span>
+            </h5>
+            <div class="d-flex align-items-center">
+                <button type="button" class="btn btn-outline-secondary mr-2" id="btnAnteriorEstudiante" style="display: none;" data-toggle="tooltip">
+                    <i class="feather icon-chevron-left"></i> Anterior
+                </button>
+                <button type="button" class="btn btn-outline-primary mr-2" id="btnSiguienteEstudiante" data-toggle="tooltip">
+                    Siguiente <i class="feather icon-chevron-right"></i>
+                </button>
+                <button type="button" class="btn btn-outline-danger ml-2" id="btnCerrarModal">
+                    <i class="feather icon-x"></i>
+                </button>
+            </div>
+          </div>
+          <div class="modal-body">
+            <input type="hidden" id="alumno_id_actual">
+            <input type="hidden" id="asignatura_id_actual">
+            <input type="hidden" id="mes_actual">
+            <div id="indicadores-container"></div>
+          </div>
+          <div class="modal-footer justify-content-between">
+            <div class="d-flex align-items-center">
+              <h5 class="mb-0 mr-2">Promedio General:</h5>
+              <h4 class="mb-0 text-primary" id="promedio-general">0.0</h4>
+            </div>
+            <div>
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+                <i class="feather icon-x"></i> Cerrar
+              </button>
+              <button type="button" class="btn btn-primary" id="btnGuardarNotas">
+                <i class="feather icon-save"></i> Guardar
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="assets/js/vendor-all.min.js"></script>
+    <script src="assets/js/plugins/bootstrap.min.js"></script>
+    <script src="assets/js/ripple.js"></script>
+    <script src="assets/js/pcoded.min.js"></script>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const curso = document.getElementById('curso');
+        const asignatura = document.getElementById('asignatura');
+        const mes = document.getElementById('mes');
+        const profesorId = <?php echo $id_profesor ?? 'null'; ?>;
+        const btnGuardarNotas = document.getElementById('btnGuardarNotas');
+        const btnCerrarModal = document.getElementById('btnCerrarModal');
+        const btnAnteriorEstudiante = document.getElementById('btnAnteriorEstudiante');
+        const btnSiguienteEstudiante = document.getElementById('btnSiguienteEstudiante');
+        
+        let estudiantesLista = [];
+        let indiceActual = 0;
+        let evaluacionesPendientes = false;
+
+        // Función para cargar asignaturas según el curso seleccionado
+        curso.addEventListener('change', function() {
+            const cursoId = this.value;
+            const asignaturaSelect = document.getElementById('asignatura');
+            
+            if (!cursoId) {
+                asignaturaSelect.innerHTML = '<option value="">Primero seleccione un curso</option>';
+                asignaturaSelect.disabled = true;
+                mes.disabled = true;
+                return;
+            }
+
+            asignaturaSelect.innerHTML = '<option value="">Cargando asignaturas...</option>';
+            asignaturaSelect.disabled = true;
+
+            fetch('tbl_notas.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: `curso_id=${cursoId}&profesor_id=${profesorId}`
+            })
+            .then(response => response.json())
+            .then(data => {
+                asignaturaSelect.innerHTML = '<option value="">Seleccione una asignatura</option>';
+                
+                if (Array.isArray(data)) {
+                    data.forEach(asignatura => {
+                        const option = document.createElement('option');
+                        option.value = asignatura.id_asignatura;
+                        option.textContent = asignatura.nombre;
+                        asignaturaSelect.appendChild(option);
+                    });
+                }
+                
+                asignaturaSelect.disabled = false;
+            })
+            .catch(error => {
+                console.log('Error:', error);
+                asignaturaSelect.innerHTML = '<option value="">Error al cargar asignaturas</option>';
+                asignaturaSelect.disabled = false;
+            });
+        });
+
+        // Función para manejar cambio de asignatura
+        asignatura.addEventListener('change', function() {
+            mes.disabled = !this.value;
+            if (!this.value) {
+                document.getElementById('lista-alumnos-asignatura').innerHTML = 
+                    '<tr><td colspan="5" class="text-center">Seleccione una asignatura</td></tr>';
+            }
+        });
+
+        // Función para manejar cambio de mes
+        mes.addEventListener('change', function() {
+            if (this.value && curso.value && asignatura.value) {
+                cargarEstudiantesPorAsignatura();
+            }
+        });
+
+        // Función para cargar estudiantes según los filtros seleccionados
+        function cargarEstudiantesPorAsignatura() {
+            const cursoId = curso.value;
+            const asignaturaId = asignatura.value;
+            const mesActual = mes.value;
+
+            fetch('obtener_estudiantes_por_asignatura.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: `curso_id=${cursoId}&asignatura_id=${asignaturaId}&mes=${mesActual}`
+            })
+            .then(response => response.json())
+            .then(data => {
+                const tbody = document.getElementById('lista-alumnos-asignatura');
+                
+                if (data.message) {
+                    tbody.innerHTML = `<tr><td colspan="5" class="text-center">${data.message}</td></tr>`;
+                    estudiantesLista = [];
+                    return;
+                }
+                
+                if (data.error) {
+                    tbody.innerHTML = `<tr><td colspan="5" class="text-center">Error: ${data.error}</td></tr>`;
+                    estudiantesLista = [];
+                    return;
+                }
+                
+                estudiantesLista = data.map(est => ({ 
+                    id: est.id_alumno, 
+                    nombre: `${est.apellidos}, ${est.nombres}`,
+                    nota: est.nota,
+                    estado: est.estado
+                }));
+                
+                tbody.innerHTML = data.map(estudiante => `
+                    <tr>
+                        <td>${estudiante.apellidos}, ${estudiante.nombres}</td>
+                        <td>${estudiante.nombre_asignatura}</td>
+                        <td>${estudiante.nombre_mes}</td>
+                        <td>${estudiante.nota ? estudiante.nota : '-'}</td>
+                        <td>
+                            <button type="button"
+                                class="btn ${estudiante.estado == 0 ? 'btn-secondary' : (estudiante.nota ? 'btn-success' : 'btn-primary')} btn-sm btn-evaluar"
+                                data-id-alumno="${estudiante.id_alumno}"
+                                data-nombre-alumno="${estudiante.apellidos}, ${estudiante.nombres}"
+                                data-asignatura-id="${asignaturaId}"
+                                data-mes="${mesActual}"
+                                data-toggle="tooltip"
+                                title="${estudiante.estado == 0 ? 'Estudiante deshabilitado' : (estudiante.nota ? 'Evaluado - Promedio: ' + estudiante.nota : 'Sin evaluar')}"
+                                ${estudiante.estado == 0 ? 'disabled' : ''}>
+                                <i class="feather icon-edit"></i>
+                                ${estudiante.estado == 0 ? 'Deshabilitado' : (estudiante.nota ? 'Evaluado' : 'Evaluar')}
+                            </button>
+                        </td>
+                    </tr>
+                `).join('');
+                
+                // Agregar event listeners a los botones de evaluar
+                document.querySelectorAll('.btn-evaluar').forEach(btn => {
+                    if (!btn.disabled) {
+                        btn.addEventListener('click', function() {
+                            const alumnoId = this.getAttribute('data-id-alumno');
+                            const nombreAlumno = this.getAttribute('data-nombre-alumno');
+                            const asignaturaId = this.getAttribute('data-asignatura-id');
+                            const mes = this.getAttribute('data-mes');
+                            const evaluacionPrevia = this.classList.contains('btn-success');
+                            
+                            abrirModalEvaluacion(alumnoId, nombreAlumno, asignaturaId, mes, evaluacionPrevia);
+                        });
+                    }
+                });
+                
+                $('[data-toggle="tooltip"]').tooltip();
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                document.getElementById('lista-alumnos-asignatura').innerHTML = 
+                    '<tr><td colspan="5" class="text-center">Error al cargar los estudiantes</td></tr>';
+            });
+        }
+
+        // Función para actualizar los botones de navegación
+        function actualizarBotonesNavegacion() {
+            // Botón Anterior
+            if (indiceActual > 0) {
+                btnAnteriorEstudiante.style.display = 'inline-block';
+                btnAnteriorEstudiante.setAttribute('title', `Anterior: ${estudiantesLista[indiceActual - 1].nombre}`);
+            } else {
+                btnAnteriorEstudiante.style.display = 'none';
+            }
+            
+            // Botón Siguiente
+            if (indiceActual < estudiantesLista.length - 1) {
+                btnSiguienteEstudiante.style.display = 'inline-block';
+                btnSiguienteEstudiante.setAttribute('title', `Siguiente: ${estudiantesLista[indiceActual + 1].nombre}`);
+            } else {
+                btnSiguienteEstudiante.style.display = 'none';
+            }
+        }
+
+        // Función para abrir el modal de evaluación
+        function abrirModalEvaluacion(alumnoId, nombreAlumno, asignaturaId, mes, evaluacionPrevia) {
+            if (!alumnoId || !asignaturaId || !mes) {
+                alert('Error: Faltan parámetros requeridos para abrir la evaluación');
+                return;
+            }
+            
+            // Encontrar el índice actual del estudiante en la lista
+            indiceActual = estudiantesLista.findIndex(est => est.id == alumnoId);
+            if (indiceActual === -1) {
+                alert('Error: No se pudo encontrar el estudiante en la lista');
+                return;
+            }
+            
+            // Actualizar visibilidad y tooltips de los botones de navegación
+            actualizarBotonesNavegacion();
+            
+            document.getElementById('nombre-estudiante-modal').textContent = nombreAlumno;
+            document.getElementById('alumno_id_actual').value = alumnoId;
+            document.getElementById('asignatura_id_actual').value = asignaturaId;
+            document.getElementById('mes_actual').value = mes;
+            
+            // Alerta mejorada con nombre del estudiante
+            if (evaluacionPrevia) {
+                if (!confirm(`El/la estudiante ${nombreAlumno} ya fue evaluado/a. ¿Desea editar la evaluación?`)) {
+                    return;
+                }
+            }
+            
+            cargarIndicadores(alumnoId, asignaturaId, mes, evaluacionPrevia);
+            
+            // Reinicializar tooltips
+            $('[data-toggle="tooltip"]').tooltip();
+        }
+
+        // Función para cargar los indicadores en el modal
+        function cargarIndicadores(alumnoId, asignaturaId, mes, evaluacionPrevia) {
+            if (!asignaturaId) {
+                alert('Error: No se ha seleccionado una asignatura');
+                return;
+            }
+
+            fetch('obtener_indicadores.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: `asignatura_id=${asignaturaId}&alumno_id=${alumnoId}&mes=${mes}`
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Error en la respuesta del servidor');
+                }
+                return response.json();
+            })
+            .then(indicadores => {
+                if (indicadores.error) {
+                    throw new Error(indicadores.error);
+                }
+                
+                // Obtener evaluación existente si hay
+                if (evaluacionPrevia) {
+                    return fetch('obtener_evaluacion.php', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded',
+                        },
+                        body: `alumno_id=${alumnoId}&asignatura_id=${asignaturaId}&mes=${mes}`
+                    })
+                    .then(r => r.json())
+                    .then(evaluacionExistente => {
+                        return { indicadores, evaluacionExistente };
+                    });
+                }
+                return { indicadores, evaluacionExistente: null };
+            })
+            .then(({ indicadores, evaluacionExistente }) => {
+                let html = '<div class="row">';
+                const columnas = [[], [], []];
+                let colActual = 0;
+                
+                // Verificar si indicadores es un array
+                if (!Array.isArray(indicadores)) {
+                    throw new Error('Los indicadores no están en el formato esperado');
+                }
+                
+                indicadores.forEach(function(indicador) {
+                    columnas[colActual].push(indicador);
+                    colActual = (colActual + 1) % 3;
+                });
+                
+                columnas.forEach(function(columna) {
+                    html += `
+                        <div class="col-md-4">
+                            ${columna.map(indicador => {
+                                const notaIndicadorId = `nota-indicador-${indicador.id}`;
+                                return `
+                                <div class="card mb-3">
+                                    <div class="card-header bg-primary text-white">
+                                        <h6 class="mb-0" data-toggle="tooltip" 
+                                            title="${indicador.norma || ''}">
+                                            ${indicador.descripcion || 'Indicador sin descripción'}
+                                        </h6>
+                                    </div>
+                                    <div class="card-body">
+                                        <small class="text-muted d-block mb-2">
+                                            ${indicador.norma || ''}
+                                        </small>
+                                        <input type="hidden" name="indicador_id" 
+                                               value="${indicador.id}">
+                                        <div class="descriptores-grupo" 
+                                             data-total-descriptores="${indicador.descriptores ? indicador.descriptores.length : 0}"
+                                             data-indicador-id="${indicador.id}">
+                                            ${indicador.descriptores ? indicador.descriptores.map(descriptor => {
+                                                const estaChecked = evaluacionExistente 
+                                                    ? (evaluacionExistente.descriptores && evaluacionExistente.descriptores[descriptor.id] === 1)
+                                                    : true;
+                                                return `
+                                                    <div class="form-group mb-2">
+                                                        <div class="custom-control custom-checkbox">
+                                                            <input type="checkbox" 
+                                                                class="custom-control-input descriptor-check" 
+                                                                id="descriptor_${descriptor.id}" 
+                                                                value="${descriptor.id}"
+                                                                data-indicador="${indicador.id}"
+                                                                data-original-state="${estaChecked ? '1' : '0'}"
+                                                                ${estaChecked ? 'checked' : ''}>
+                                                            <label class="custom-control-label" 
+                                                                for="descriptor_${descriptor.id}">
+                                                                ${descriptor.descriptor || 'Descriptor sin descripción'}
+                                                            </label>
+                                                        </div>
+                                                    </div>
+                                                `;
+                                            }).join('') : 'No hay descriptores disponibles'}
+                                        </div>
+                                        <div class="mt-3">
+                                            <strong>Nota: </strong>
+                                            <span class="nota-indicador" id="${notaIndicadorId}">0.0</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    `;
+                });
+                
+                html += '</div>';
+                
+                document.getElementById('indicadores-container').innerHTML = html;
+                $('[data-toggle="tooltip"]').tooltip();
+                
+                // Configurar event listeners para los checkboxes
+                document.querySelectorAll('.descriptor-check').forEach(checkbox => {
+                    checkbox.addEventListener('change', function() {
+                        calcularNota(this);
+                        evaluacionesPendientes = true;
+                    });
+                    
+                    // Calcular nota inicial si está marcado
+                    if (checkbox.checked) {
+                        calcularNota(checkbox);
+                    }
+                });
+                
+                // Configurar promedio inicial
+                const promedioGeneralElement = document.getElementById('promedio-general');
+                if (promedioGeneralElement) {
+                    if (evaluacionExistente) {
+                        promedioGeneralElement.textContent = evaluacionExistente.promedio_final || '0.0';
+                    } else {
+                        promedioGeneralElement.textContent = '0.0';
+                    }
+                }
+
+                $('#modalNotas').modal('show');
+            })
+            .catch(error => {
+                console.error('Error al cargar indicadores:', error);
+                alert('Error al cargar los indicadores: ' + error.message);
+            });
+        }
+
+        // Función para calcular la nota de un indicador
+        function calcularNota(checkbox) {
+            const grupoDescriptores = checkbox.closest('.descriptores-grupo');
+            if (!grupoDescriptores) {
+                console.error('No se encontró el grupo de descriptores');
+                return;
+            }
+            
+            const totalDescriptores = parseInt(grupoDescriptores.dataset.totalDescriptores) || 1;
+            const descriptoresMarcados = grupoDescriptores.querySelectorAll('input:checked').length;
+            
+            const porcentaje = (descriptoresMarcados / totalDescriptores) * 100;
+            const nota = porcentaje === 0 ? 1.0 : 1.0 + (porcentaje * 6.0 / 100);
+            const notaRedondeada = Math.round(nota * 10) / 10;
+            
+            const notaIndicadorElement = grupoDescriptores.parentElement.querySelector('.nota-indicador');
+            if (notaIndicadorElement) {
+                notaIndicadorElement.textContent = notaRedondeada.toFixed(1);
+            }
+            
+            actualizarPromedio();
+        }
+
+        // Función para actualizar el promedio general
+        function actualizarPromedio() {
+            const notas = [...document.querySelectorAll('.nota-indicador')]
+                .map(span => {
+                    if (span && span.textContent) {
+                        return parseFloat(span.textContent) || 0;
+                    }
+                    return 0;
+                });
+            
+            const promedioGeneralElement = document.getElementById('promedio-general');
+            if (!promedioGeneralElement) {
+                console.error('No se encontró el elemento para mostrar el promedio general');
+                return;
+            }
+            
+            if (notas.length === 0) {
+                promedioGeneralElement.textContent = '0.0';
+                return;
+            }
+            
+            const promedio = notas.reduce((a, b) => a + b, 0) / notas.length;
+            const promedioRedondeado = Math.round(promedio * 10) / 10;
+            
+            promedioGeneralElement.textContent = promedioRedondeado.toFixed(1);
+        }
+
+        // Función para guardar las notas - VERSIÓN CORREGIDA
+        function guardarNotas() {
+            const alumnoId = document.getElementById('alumno_id_actual').value;
+            const asignaturaId = document.getElementById('asignatura_id_actual').value;
+            const mes = document.getElementById('mes_actual').value;
+            const promedioFinal = document.getElementById('promedio-general').textContent;
+            
+            if (!alumnoId || !asignaturaId || !mes) {
+                alert('Error: Faltan datos necesarios para guardar la evaluación');
+                return;
+            }
+            
+            // Recopilar todos los descriptores sin verificar cambios
+            const descriptores = [];
+            
+            document.querySelectorAll('.descriptor-check').forEach(checkbox => {
+                if (checkbox && checkbox.value) {
+                    const estadoActual = checkbox.checked ? 1 : 0;
+                    
+                    descriptores.push({
+                        id_descriptor: checkbox.value,
+                        estado: estadoActual
+                    });
+                }
+            });
+            
+            // Proceder con el guardado siempre
+            const datos = {
+                alumno_id: parseInt(alumnoId),
+                curso_id: parseInt(document.getElementById('curso').value),
+                asignatura_id: parseInt(asignaturaId),
+                mes: mes,
+                promedio_final: promedioFinal,
+                descriptores: descriptores
+            };
+
+            fetch('guardar_evaluacion.php', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(datos)
+            })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Error en la respuesta del servidor');
+                }
+                return response.json();
+            })
+            .then(data => {
+                if (data.success) {
+                    // Actualizar los estados originales de los checkboxes
+                    document.querySelectorAll('.descriptor-check').forEach(checkbox => {
+                        if (checkbox) {
+                            checkbox.setAttribute('data-original-state', checkbox.checked ? '1' : '0');
+                        }
+                    });
+                    
+                    evaluacionesPendientes = false;
+                    alert('Evaluación guardada exitosamente');
+                    $('#modalNotas').modal('hide');
+                    
+                    // Actualizar la tabla - usar un selector más específico
+                    const botonEvaluar = document.querySelector(`button[data-id-alumno="${alumnoId}"]`);
+                    if (botonEvaluar) {
+                        const filaTabla = botonEvaluar.closest('tr');
+                        
+                        if (filaTabla) {
+                            const celdaNota = filaTabla.querySelector('td:nth-child(4)');
+                            
+                            if (celdaNota) {
+                                celdaNota.innerHTML = `<strong>${promedioFinal}</strong>`;
+                            }
+                            
+                            // Actualizar el botón
+                            botonEvaluar.className = 'btn btn-success btn-sm btn-evaluar';
+                            botonEvaluar.innerHTML = '<i class="feather icon-edit"></i> Evaluado';
+                            botonEvaluar.setAttribute('title', `Evaluado - Promedio: ${promedioFinal}`);
+                            
+                            // Actualizar el objeto en estudiantesLista
+                            const estudiante = estudiantesLista.find(e => e.id == alumnoId);
+                            if (estudiante) {
+                                estudiante.nota = promedioFinal;
+                            }
+                            
+                            // Reinicializar tooltips
+                            $('[data-toggle="tooltip"]').tooltip('dispose').tooltip();
+                            
+                            // Efecto visual de confirmación
+                            filaTabla.style.transition = 'background-color 0.5s';
+                            filaTabla.style.backgroundColor = '#e8f5e9';
+                            setTimeout(() => {
+                                filaTabla.style.backgroundColor = '';
+                            }, 1000);
+                        }
+                    }
+                } else {
+                    alert('Error al guardar la evaluación: ' + (data.error || 'Error desconocido'));
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error al guardar la evaluación: ' + error.message);
+            });
+        }
+
+        // Función para mostrar alerta de estudiante deshabilitado
+        function alertaEstudianteDeshabilitado() {
+            alert('Este estudiante está deshabilitado y no puede ser evaluado.');
+        }
+
+        // Función para retroceder al estudiante anterior
+        function retrocederAnterior() {
+    if (evaluacionesPendientes) {
+        if (confirm('Hay cambios sin guardar. ¿Desea guardar antes de retroceder?')) {
+            guardarNotas();
+            setTimeout(() => {
+                if (!evaluacionesPendientes) {
+                    if (indiceActual > 0) {
+                        indiceActual--;
+                        const anterior = estudiantesLista[indiceActual];
+                        const asignaturaId = document.getElementById('asignatura').value;
+                        const mes = document.getElementById('mes').value;
+                        
+                        // Buscar el botón correspondiente al estudiante para verificar si ya fue evaluado
+                        const botonEstudiante = document.querySelector(`button[data-id-alumno="${anterior.id}"]`);
+                        const evaluacionPrevia = botonEstudiante && botonEstudiante.classList.contains('btn-success');
+                        
+                        abrirModalEvaluacion(
+                            anterior.id, 
+                            anterior.nombre, 
+                            asignaturaId, 
+                            mes, 
+                            evaluacionPrevia
+                        );
+                    }
+                }
+            }, 1000);
+            return;
+        }
+    }
+    
+    if (indiceActual > 0) {
+        indiceActual--;
+        const anterior = estudiantesLista[indiceActual];
+        const asignaturaId = document.getElementById('asignatura').value;
+        const mes = document.getElementById('mes').value;
+        
+        // Buscar el botón correspondiente al estudiante para verificar si ya fue evaluado
+        const botonEstudiante = document.querySelector(`button[data-id-alumno="${anterior.id}"]`);
+        const evaluacionPrevia = botonEstudiante && botonEstudiante.classList.contains('btn-success');
+        
+        abrirModalEvaluacion(
+            anterior.id, 
+            anterior.nombre, 
+            asignaturaId, 
+            mes, 
+            evaluacionPrevia
+        );
+    } else {
+        alert('No hay estudiantes anteriores en la lista.');
+    }
+}
+
+        // Función para avanzar al siguiente estudiante
+        function avanzarSiguiente() {
+            if (evaluacionesPendientes) {
+                if (confirm('Hay cambios sin guardar. ¿Desea guardar antes de avanzar?')) {
+                    guardarNotas();
+                    setTimeout(() => {
+                        if (!evaluacionesPendientes) {
+                            if (indiceActual < estudiantesLista.length - 1) {
+                                indiceActual++;
+                                const siguiente = estudiantesLista[indiceActual];
+                                const asignaturaId = document.getElementById('asignatura').value;
+                                const mes = document.getElementById('mes').value;
+                                
+                                if (siguiente.estado == 0) {
+                                    alertaEstudianteDeshabilitado();
+                                    if (indiceActual < estudiantesLista.length - 1) {
+                                        avanzarSiguiente();
+                                    }
+                                    return;
+                                }
+                                
+                                // Buscar el botón correspondiente al estudiante para verificar si ya fue evaluado
+                                const botonEstudiante = document.querySelector(`button[data-id-alumno="${siguiente.id}"]`);
+                                const evaluacionPrevia = botonEstudiante ? botonEstudiante.classList.contains('btn-success') : false;
+                                
+                                abrirModalEvaluacion(
+                                    siguiente.id, 
+                                    siguiente.nombre, 
+                                    asignaturaId, 
+                                    mes, 
+                                    evaluacionPrevia  // Cambiar esta línea
+                                );
+                            }
+                        }
+                    }, 1000);
+                    return;
+                }
+            }
+            
+            if (indiceActual < estudiantesLista.length - 1) {
+                indiceActual++;
+                const siguiente = estudiantesLista[indiceActual];
+                const asignaturaId = document.getElementById('asignatura').value;
+                const mes = document.getElementById('mes').value;
+                
+                if (siguiente.estado == 0) {
+                    alertaEstudianteDeshabilitado();
+                    if (indiceActual < estudiantesLista.length - 1) {
+                        avanzarSiguiente();
+                    }
+                    return;
+                }
+                
+                // Buscar el botón correspondiente al estudiante para verificar si ya fue evaluado
+                const botonEstudiante = document.querySelector(`button[data-id-alumno="${siguiente.id}"]`);
+                const evaluacionPrevia = botonEstudiante ? botonEstudiante.classList.contains('btn-success') : false;
+                
+                abrirModalEvaluacion(
+                    siguiente.id, 
+                    siguiente.nombre, 
+                    asignaturaId, 
+                    mes, 
+                    evaluacionPrevia  // Cambiar esta línea
+                );
+            } else {
+                alert('No hay más estudiantes en la lista.');
+            }
+        }
+
+        // Event listeners para los botones de navegación
+        btnAnteriorEstudiante.addEventListener('click', retrocederAnterior);
+        btnSiguienteEstudiante.addEventListener('click', avanzarSiguiente);
+
+        // Event listener para el botón Cerrar en el header
+        btnCerrarModal.addEventListener('click', function() {
+            $('#modalNotas').modal('hide');
+        });
+
+        // Event listener para el botón Guardar
+        btnGuardarNotas.addEventListener('click', guardarNotas);
+    });
+    </script>
+
+        <!--Eliminar el boton de Tema Pro-->
+    <script>document.addEventListener("DOMContentLoaded", function() {
+    const fixedButton = document.querySelector(".fixed-button");
+    if (fixedButton) {
+        fixedButton.remove();
+    }
+});
+</script>
+
+    <style>
+        .modal-header {
+            position: sticky;
+            top: 0;
+            z-index: 1051;
+            background: #fff;
+            border-bottom: 1px solid #dee2e6;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        select.form-control {
+            border: none;
+            border-bottom: 1px solid #ced4da;
+            border-radius: 0;
+        }
+
+        select.form-control:focus {
+            border-bottom: 2px solid #4680ff;
+            box-shadow: none;
+        }
+
+        .bg-light {
+            background-color: #f8f9fa !important;
+        }
+
+        .text-muted {
+            color: #6c757d !important;
+        }
+
+        .btn-secondary.disabled {
+            opacity: 0.65;
+            cursor: not-allowed;
+            background-color: #6c757d;
+            border-color: #6c757d;
+        }
+        
+        .card-header {
+            cursor: pointer;
+        }
+        
+        .nota-indicador {
+            font-weight: bold;
+            color: #4680ff;
+        }
+        
+        .btn-evaluar {
+            transition: all 0.3s ease;
+        }
+        
+        .btn-evaluar:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+        }
+        
+        #btnAnteriorEstudiante, #btnSiguienteEstudiante {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+        }
+        
+        #btnCerrarModal {
+            padding: 5px 10px;
+            font-size: 1.2rem;
+        }
+    </style>
+</body>
+</html>
+
+<?php
+require_once __DIR__ . '/../templates/footer.php';
+?>

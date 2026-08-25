@@ -1,0 +1,36 @@
+# Configurar el archivo index predeterminado
+DirectoryIndex public/index.php index.php
+
+# Evitar mostrar listados de directorios
+Options -Indexes
+
+# Asegurar que JS/CSS se sirvan como archivos estáticos (evita que se procesen como PHP)
+RemoveHandler .js .css .map
+AddType application/javascript .js
+AddType text/css .css
+AddType application/json .map
+<FilesMatch "\.(js|css|map)$">
+    SetHandler None
+</FilesMatch>
+
+# Habilitar el motor de reescritura
+RewriteEngine On
+
+RewriteRule ^$ public/index.php [L]
+
+RewriteRule ^public(/|$) - [L]
+
+# API fotos estudiantes
+RewriteRule ^api/estudiantes/([0-9]+)/foto$ public/api/estudiantes_foto.php?id=$1 [L,QSA]
+
+# Permitir el acceso directo a archivos y carpetas existentes
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Servir archivos estáticos directamente desde la carpeta public
+RewriteRule ^assets/(.*)$ public/assets/$1 [L]
+
+# Redirigir el resto de solicitudes a public
+RewriteRule ^(.*)$ public/$1 [L]
+

@@ -1,0 +1,759 @@
+<?php
+session_start();
+$pagina = 'dashboard';
+
+if (!isset($_SESSION['user_id'])) {
+    header("Location: index.php");
+    exit;
+}
+
+$username = $_SESSION['username'] ?? 'Invitado';
+
+require_once '../config/database.php';
+
+try {
+    // Establecer conexión
+    $conexion = mysqli_connect($host, $usuario, $contrasena, $base_datos);
+    if (!$conexion) {
+        throw new Exception("Error de conexión: " . mysqli_connect_error());
+    }
+    mysqli_set_charset($conexion, "utf8");
+
+    // Obtener estadísticas principales
+    $stats = [];
+    
+    // Obtener el mes más reciente con evaluaciones
+    $query = "SELECT mes, anio FROM evaluaciones_alumnos 
+              ORDER BY anio DESC, mes DESC 
+              LIMIT 1";
+    $result = mysqli_query($conexion, $query);
+    $mes_actual = date('n');
+    $anio_actual = date('Y');
+    
+    if ($row = mysqli_fetch_assoc($result)) {
+        $mes_mostrar = $row['mes'];
+        $anio_mostrar = $row['anio'];
+    } else {
+        $mes_mostrar = $mes_actual;
+        $anio_mostrar = $anio_actual;
+    }
+
+    // Total de estudiantes (solo habilitados)
+    $query = "SELECT COUNT(*) as total 
+              FROM alumnos 
+              WHERE estado = 1";
+    $result = mysqli_query($conexion, $query);
+    $stats['estudiantes'] = mysqli_fetch_assoc($result)['total'];
+
+    // Total de estudiantes evaluados
+    $query = "SELECT COUNT(DISTINCT ea.id_alumno) as total 
+              FROM evaluaciones_alumnos ea
+              INNER JOIN alumnos a ON ea.id_alumno = a.id_alumno
+              WHERE ea.mes = '$mes_mostrar' 
+              AND ea.anio = '$anio_mostrar'
+              AND a.estado = 1";
+    $result = mysqli_query($conexion, $query);
+    $stats['evaluaciones'] = mysqli_fetch_assoc($result)['total'];
+
+    // Evaluaciones pendientes (solo estudiantes habilitados menos evaluados)
+    $query = "SELECT COUNT(a.id_alumno) AS total 
+              FROM alumnos a
+              LEFT JOIN (
+                  SELECT DISTINCT id_alumno 
+                  FROM evaluaciones_alumnos 
+                  WHERE mes = '$mes_mostrar' AND anio = '$anio_mostrar'
+              ) e ON a.id_alumno = e.id_alumno
+              WHERE a.estado = 1 AND e.id_alumno IS NULL";
+    $result = mysqli_query($conexion, $query);
+    $stats['pendientes'] = mysqli_fetch_assoc($result)['total'];
+
+    // Evaluaciones pendientes
+    $query = "SELECT COUNT(a.id_alumno) AS total 
+              FROM alumnos a
+              LEFT JOIN (
+                  SELECT DISTINCT id_alumno 
+                  FROM evaluaciones_alumnos 
+                  WHERE mes = '$mes_mostrar' AND anio = '$anio_mostrar'
+              ) e ON a.id_alumno = e.id_alumno
+              WHERE e.id_alumno IS NULL";
+    $result = mysqli_query($conexion, $query);
+    $stats['pendientes'] = mysqli_fetch_assoc($result)['total'];
+
+    // Guardar el mes y año para mostrar en el título
+    $meses = [
+        1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril',
+        5 => 'Mayo', 6 => 'Junio', 7 => 'Julio', 8 => 'Agosto',
+        9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'
+    ];
+    $stats['mes_nombre'] = $meses[$mes_mostrar];
+    $stats['anio'] = $anio_mostrar;
+
+    // Total de profesores
+    $query = "SELECT COUNT(*) AS total FROM profesores p 
+              INNER JOIN usuarios u ON p.id_usuario = u.id_usuario 
+              WHERE u.id_rol = 3";
+    $result = mysqli_query($conexion, $query);
+    $stats['profesores'] = mysqli_fetch_assoc($result)['total'];
+
+    // Total de cursos
+    $query = "SELECT COUNT(*) AS total FROM cursos";
+    $result = mysqli_query($conexion, $query);
+    $stats['cursos'] = mysqli_fetch_assoc($result)['total'];
+
+    // Total de asignaturas
+    $query = "SELECT COUNT(*) AS total FROM asignaturas";
+    $result = mysqli_query($conexion, $query);
+    $stats['asignaturas'] = mysqli_fetch_assoc($result)['total'];
+
+    // Obtener el estado de las evaluaciones de los profesores
+    $query_profesores = "SELECT p.*, u.imagen_perfil,
+        (SELECT COUNT(DISTINCT ea.id_alumno)
+         FROM evaluaciones_alumnos ea
+         INNER JOIN profesor_curso_asignatura pca2 ON 
+            pca2.id_curso = ea.id_curso AND 
+            pca2.id_asignatura = ea.id_asignatura AND
+            pca2.id_profesor = p.id_profesor
+         WHERE ea.mes = '$mes_mostrar' 
+         AND ea.anio = '$anio_mostrar') as total_evaluaciones,
+        (SELECT COUNT(DISTINCT a.id_alumno)
+         FROM alumnos a
+         INNER JOIN profesor_curso_asignatura pca3 ON 
+            a.id_curso = pca3.id_curso
+         WHERE pca3.id_profesor = p.id_profesor) as total_alumnos
+        FROM profesores p 
+        INNER JOIN usuarios u ON p.id_usuario = u.id_usuario 
+        WHERE u.id_rol = 3
+        GROUP BY p.id_profesor, p.nombres, p.apellidos
+        ORDER BY p.apellidos";
+    
+    // Eliminar estas líneas de paginación
+    // $page_profesores = isset($_GET['page_prof']) ? (int)$_GET['page_prof'] : 1;
+    // $items_per_page = 10;
+    // $offset_profesores = ($page_profesores - 1) * $items_per_page;
+    // $query_profesores .= " LIMIT $offset_profesores, $items_per_page";
+    
+    $result_profesores = mysqli_query($conexion, $query_profesores);
+
+    // Get current page for professors
+    $page_profesores = isset($_GET['page_prof']) ? (int)$_GET['page_prof'] : 1;
+    $items_per_page = 1000;
+    $offset_profesores = ($page_profesores - 1) * $items_per_page;
+    
+    // Modify the query_profesores to include LIMIT
+    $query_profesores .= " LIMIT $offset_profesores, $items_per_page";
+    $result_profesores = mysqli_query($conexion, $query_profesores);
+    
+    // Get total number of professors for pagination
+    $total_profesores_query = "SELECT COUNT(*) as total FROM profesores p 
+                              INNER JOIN usuarios u ON p.id_usuario = u.id_usuario 
+                              WHERE u.id_rol = 3";
+    $total_result = mysqli_query($conexion, $total_profesores_query);
+    $total_profesores = mysqli_fetch_assoc($total_result)['total'];
+    $total_pages_profesores = ceil($total_profesores / $items_per_page);
+    $result_profesores = mysqli_query($conexion, $query_profesores);
+
+    // Obtener el rendimiento de los alumnos
+    $query = "SELECT AVG(promedio_final) AS promedio, id_alumno 
+              FROM evaluaciones_alumnos 
+              WHERE mes = '$mes_mostrar' AND anio = '$anio_mostrar'
+              GROUP BY id_alumno";
+    $result = mysqli_query($conexion, $query);
+    $rendimiento = [];
+    while ($row = mysqli_fetch_assoc($result)) {
+        $rendimiento[$row['id_alumno']] = $row['promedio'];
+    }
+
+    // Contar alumnos por categoría de rendimiento
+    $stats['bajo'] = 0;
+    $stats['regular'] = 0;
+    $stats['medio'] = 0;
+    $stats['alto'] = 0;
+
+    foreach ($rendimiento as $promedio) {
+        if ($promedio >= 0.0 && $promedio <= 3.9) {
+            $stats['bajo']++;
+        } elseif ($promedio >= 4.0 && $promedio <= 4.9) {
+            $stats['regular']++;
+        } elseif ($promedio >= 5.0 && $promedio <= 5.9) {
+            $stats['medio']++;
+        } elseif ($promedio >= 6.0 && $promedio <= 7.0) {
+            $stats['alto']++;
+        }
+    }
+
+    // Obtener el rendimiento de los estudiantes
+    $query_estudiantes = "SELECT a.id_alumno, a.nombres, a.apellidos, c.nombre as nombre_curso,
+    (
+        SELECT ea2.promedio_final
+        FROM evaluaciones_alumnos ea2
+        WHERE ea2.id_alumno = a.id_alumno
+        AND (
+            (ea2.mes = '$mes_mostrar' AND ea2.anio = '$anio_mostrar')
+            OR NOT EXISTS (
+                SELECT 1 FROM evaluaciones_alumnos ea3 WHERE ea3.id_alumno = a.id_alumno AND ea3.mes = '$mes_mostrar' AND ea3.anio = '$anio_mostrar'
+            )
+        )
+        ORDER BY (ea2.mes = '$mes_mostrar' AND ea2.anio = '$anio_mostrar') DESC, ea2.anio DESC, ea2.mes DESC
+        LIMIT 1
+    ) AS promedio
+FROM alumnos a
+LEFT JOIN cursos c ON a.id_curso = c.id_curso
+ORDER BY c.nombre, a.apellidos, a.nombres";
+    // Get current page for students
+    $page_estudiantes = isset($_GET['page_est']) ? (int)$_GET['page_est'] : 1;
+    $offset_estudiantes = ($page_estudiantes - 1) * $items_per_page;
+
+    // Modify query_estudiantes to include LIMIT
+    $query_estudiantes .= " LIMIT $offset_estudiantes, $items_per_page";
+    $result_estudiantes = mysqli_query($conexion, $query_estudiantes);
+
+    // Get total number of students for pagination
+    $total_estudiantes = mysqli_num_rows(mysqli_query($conexion, "SELECT id_alumno FROM alumnos"));
+    $total_pages_estudiantes = ceil($total_estudiantes / $items_per_page);
+    $estudiantes = [];
+    while ($row = mysqli_fetch_assoc($result_estudiantes)) {
+        $estudiantes[] = $row;
+    }
+
+    $stats['bajo'] = 0;
+    $stats['regular'] = 0;
+    $stats['medio'] = 0;
+    $stats['alto'] = 0;
+    foreach ($estudiantes as $estudiante) {
+        $promedio = $estudiante['promedio'];
+        if ($promedio >= 0.0 && $promedio <= 3.9) {
+            $stats['bajo']++;
+        } elseif ($promedio >= 4.0 && $promedio <= 4.9) {
+            $stats['regular']++;
+        } elseif ($promedio >= 5.0 && $promedio <= 5.9) {
+            $stats['medio']++;
+        } elseif ($promedio >= 6.0 && $promedio <= 7.0) {
+            $stats['alto']++;
+        }
+    }
+} catch (Exception $e) {
+    die("Error: " . $e->getMessage());
+}
+?>
+
+<?php include 'includes/header.php'; ?>
+
+<?php 
+if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
+    include 'includes/navbar_profesor.php';
+} else {
+    include 'includes/navbar.php';
+}
+?>
+
+<!-- Resto del contenido de la página -->
+ <!DOCTYPE html>
+<html lang="en">
+<div class="pcoded-main-container">
+    <div class="pcoded-content">
+        <!-- [ breadcrumb ] start -->
+        <div class="page-header">
+            <div class="page-block">
+                <div class="row align-items-center">
+                    <div class="col-md-12">
+                        <div class="page-header-title">
+                            <h5 class="m-b-10">Dashboard</h5>
+                        </div>
+                        <ul class="breadcrumb">
+                            <li class="breadcrumb-item"><a href="dashboard.php"><i class="feather icon-home"></i></a></li>
+                            <li class="breadcrumb-item"><a href="#!">Resumen General <?php echo $stats['mes_nombre'] . ' ' . $stats['anio']; ?></a></li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- [ breadcrumb ] end -->
+
+        <!-- [ Main Content ] start -->
+        <div class="row">
+            <div class="col-lg-7 col-md-12">
+                <!-- support-section start -->
+                <div class="row">
+                    <div class="col-sm-6">
+                        <div class="card support-bar overflow-hidden">
+                            <div class="card-body pb-0">
+                                <h2 class="m-0"><?php echo $stats['estudiantes']; ?></h2>
+                                <span class="text-c-blue">Estudiantes</span>
+                                <p class="mb-3 mt-3">Total de estudiantes registrados en el sistema.</p>
+                            </div>
+                            <div id="support-chart"></div>
+                            <div class="card-footer bg-primary text-white">
+                                <div class="row text-center">
+                                    <div class="col">
+                                        <h4 class="m-0 text-white"><?php echo $stats['pendientes']; ?></h4>
+                                        <span>Pendientes</span>
+                                    </div>
+                                    <div class="col">
+                                        <h4 class="m-0 text-white"><?php echo $stats['evaluaciones']; ?></h4>
+                                        <span>Evaluados</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="card support-bar overflow-hidden">
+                            <div class="card-body pb-0">
+                                <h2 class="m-0"><?php echo $stats['profesores']; ?></h2>
+                                <span class="text-c-green">Profesores</span>
+                                <p class="mb-3 mt-3">Total de profesores registrados en el sistema.</p>
+                            </div>
+                            <div id="support-chart1"></div>
+                            <div class="card-footer bg-success text-white">
+                                <div class="row text-center">
+                                    <div class="col">
+                                        <h4 class="m-0 text-white"><?php echo $stats['cursos']; ?></h4>
+                                        <span>Cursos</span>
+                                    </div>
+                                    <div class="col">
+                                        <h4 class="m-0 text-white"><?php echo $stats['asignaturas']; ?></h4>
+                                        <span>Asignaturas</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- support-section end -->
+            </div>
+            <div class="col-lg-5 col-md-12">
+                <!-- page statustic card start -->
+                <div class="row">
+                    <div class="col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <div class="row align-items-center">
+                                    <div class="col-8">
+                                        <h4 class="text-c-red"><?php echo $stats['bajo']; ?></h4>
+                                        <h6 class="text-muted m-b-0">Rendimiento Bajo</h6>
+                                    </div>
+                                    <div class="col-4 text-right">
+                                        <i class="feather icon-alert-circle f-28"></i>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card-footer bg-c-red">
+                                <div class="row align-items-center">
+                                    <div class="col-9">
+                                        <p class="text-white m-b-0">0.0 - 3.9</p>
+                                    </div>
+                                    <div class="col-3 text-right">
+                                        <i class="feather icon-trending-down text-white f-16"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <div class="row align-items-center">
+                                    <div class="col-8">
+                                        <h4 class="text-c-yellow"><?php echo $stats['regular']; ?></h4>
+                                        <h6 class="text-muted m-b-0">Rendimiento Regular</h6>
+                                    </div>
+                                    <div class="col-4 text-right">
+                                        <i class="feather icon-alert-circle f-28"></i>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card-footer bg-c-yellow">
+                                <div class="row align-items-center">
+                                    <div class="col-9">
+                                        <p class="text-white m-b-0">4.0 - 4.9</p>
+                                    </div>
+                                    <div class="col-3 text-right">
+                                        <i class="feather icon-trending-up text-white f-16"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <div class="row align-items-center">
+                                    <div class="col-8">
+                                        <h4 class="text-c-blue"><?php echo $stats['medio']; ?></h4>
+                                        <h6 class="text-muted m-b-0">Rendimiento Medio</h6>
+                                    </div>
+                                    <div class="col-4 text-right">
+                                        <i class="feather icon-check-circle f-28"></i>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card-footer bg-c-blue">
+                                <div class="row align-items-center">
+                                    <div class="col-9">
+                                        <p class="text-white m-b-0">5.0 - 5.9</p>
+                                    </div>
+                                    <div class="col-3 text-right">
+                                        <i class="feather icon-trending-up text-white f-16"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="card">
+                            <div class="card-body">
+                                <div class="row align-items-center">
+                                    <div class="col-8">
+                                        <h4 class="text-c-green"><?php echo $stats['alto']; ?></h4>
+                                        <h6 class="text-muted m-b-0">Rendimiento Destacado</h6>
+                                    </div>
+                                    <div class="col-4 text-right">
+                                        <i class="feather icon-check-circle f-28"></i>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card-footer bg-c-green">
+                                <div class="row align-items-center">
+                                    <div class="col-9">
+                                        <p class="text-white m-b-0">6.0 - 7.0</p>
+                                    </div>
+                                    <div class="col-3 text-right">
+                                        <i class="feather icon-trending-up text-white f-16"></i>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- page statustic card end -->
+            </div>
+        
+            <!-- prject ,team member start -->
+            <!-- [ Listado de Profesores ] start -->
+<div class="col-xl-6 col-md-12">
+    <div class="card table-card">
+        <div class="card-header">
+            <div class="d-flex justify-content-between align-items-center">
+                <h5>Listado de Profesores</h5>
+                <div class="form-group mb-0" style="width: 300px; margin-right:20px;">
+                    <div class="input-group shadow-sm" style="border-radius: 50px; background: #f8f9fa;">
+                        <input type="text" class="form-control border-0" id="searchProfesor" placeholder="Buscar por nombre o apellido..." style="border-radius: 50px; padding-left: 20px; background: transparent; font-size: 14px; box-shadow: none;">
+                        <span class="input-group-text border-0" style="border-radius: 50px; background: transparent; margin-right: 10px;">
+                            <i class="feather icon-search text-primary"></i>
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="card-header-right">
+                <div class="btn-group card-option">
+                    <button type="button" class="btn dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <i class="feather icon-more-horizontal"></i>
+                    </button>
+                    <ul class="list-unstyled card-option dropdown-menu dropdown-menu-right">
+                        <li class="dropdown-item full-card"><a href="#!"><span><i class="feather icon-maximize"></i> maximize</span><span style="display:none"><i class="feather icon-minimize"></i> Restore</span></a></li>
+                        <li class="dropdown-item minimize-card"><a href="#!"><span><i class="feather icon-minus"></i> collapse</span><span style="display:none"><i class="feather icon-plus"></i> expand</span></a></li>
+                        <li class="dropdown-item reload-card"><a href="#!"><i class="feather icon-refresh-cw"></i> reload</a></li>
+                        <li class="dropdown-item close-card"><a href="#!"><i class="feather icon-trash"></i> remove</a></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
+                <table class="table table-hover mb-0" id="profesoresTable">
+                    <thead>
+                        <tr>
+                            <th>Nombre</th>
+                            <th class="text-right">Estado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php while($profesor = mysqli_fetch_assoc($result_profesores)): 
+                            // Determinar el estado de las evaluaciones
+                            if ($profesor['total_evaluaciones'] == 0) {
+                                $estado = "Pendiente";
+                                $color = "badge-light-danger";
+                            } elseif ($profesor['total_evaluaciones'] < $profesor['total_alumnos']) {
+                                $estado = "En proceso";
+                                $color = "badge-light-primary";
+                            } else {
+                                $estado = "Completado";
+                                $color = "badge-light-success";
+                            }
+
+                            // Obtener la imagen de perfil
+                            $imagen_perfil = !empty($profesor['imagen_perfil']) 
+                                ? 'assets/images/user/' . $profesor['imagen_perfil']
+                                : 'assets/images/user/user_1.png';
+                        ?>
+                        <tr>
+                            <td>
+                                <div class="d-inline-block align-middle">
+                                    <img src="<?php echo htmlspecialchars($imagen_perfil); ?>" 
+                                         alt="user image" 
+                                         class="img-radius wid-40 align-top m-r-15">
+                                    <div class="d-inline-block">
+                                        <h6><?php echo htmlspecialchars($profesor['nombres'] . ' ' . $profesor['apellidos']); ?></h6>
+                                        <p class="text-muted m-b-0">Profesor</p>
+                                    </div>
+                                </div>
+                            </td>
+                            <td class="text-right">
+                                <label class="badge <?php echo $color; ?>"><?php echo $estado; ?></label>
+                            </td>
+                        </tr>
+                        <?php endwhile; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+<!-- [ Listado de Profesores ] end -->
+            <div class="col-xl-6 col-md-12">
+                <div class="card latest-update-card">
+                    <div class="card-header">
+            <div class="d-flex justify-content-between align-items-center">
+                <h5>Listado de Estudiantes</h5>
+                <div class="form-group mb-0" style="width: 300px; margin-right:20px;">
+                    <div class="input-group shadow-sm" style="border-radius: 50px; background: #f8f9fa;">
+                        <input type="text" class="form-control border-0" id="searchEstudiante" placeholder="Buscar estudiante por nombre o apellido..." style="border-radius: 50px; padding-left: 20px; background: transparent; font-size: 14px; box-shadow: none;">
+                        <span class="input-group-text border-0" style="border-radius: 50px; background: transparent; margin-right: 10px;">
+                            <i class="feather icon-search text-primary"></i>
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="card-header-right">
+                <div class="btn-group card-option">
+                    <button type="button" class="btn dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                        <i class="feather icon-more-horizontal"></i>
+                    </button>
+                    <ul class="list-unstyled card-option dropdown-menu dropdown-menu-right">
+                        <li class="dropdown-item full-card"><a href="#!"><span><i class="feather icon-maximize"></i> maximize</span><span style="display:none"><i class="feather icon-minimize"></i> Restore</span></a></li>
+                        <li class="dropdown-item minimize-card"><a href="#!"><span><i class="feather icon-minus"></i> collapse</span><span style="display:none"><i class="feather icon-plus"></i> expand</span></a></li>
+                        <li class="dropdown-item reload-card"><a href="#!"><i class="feather icon-refresh-cw"></i> reload</a></li>
+                        <li class="dropdown-item close-card"><a href="#!"><i class="feather icon-trash"></i> remove</a></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+                    <div class="card-body p-0">
+                        
+                            <div class="table-responsive" style="max-height: 400px; overflow-y: auto; overflow-x: hidden;">
+                                <table id="listadoEstudiantes" class="table w-100" style="width: 100%; min-width: 0;">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 35%;">Curso</th>
+                                            <th style="width: 65%; vertical-align: middle; padding: 8px 16px; height: 56px;">
+                                                <div style="display: flex; align-items: center; justify-content: flex-end; width: 100%;">
+                                                    <span style="margin-right: auto;">Estudiantes</span>
+                                                    <select class="form-control form-control-sm" id="filtroRendimiento" style="width: auto; min-width: 160px; margin-left: 12px;">
+                                                        <option value="todos">Todos</option>
+                                                        <option value="bajo">Rendimiento Bajo (0.0 - 3.9)</option>
+                                                        <option value="regular">Rendimiento Regular (4.0 - 4.9)</option>
+                                                        <option value="medio">Rendimiento Medio (5.0 - 5.9)</option>
+                                                        <option value="destacado">Rendimiento Destacado (6.0 - 7.0)</option>
+                                                    </select>
+                                                </div>
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($estudiantes as $estudiante): 
+                                            // Determinar la categoría de rendimiento
+                                            $promedio = $estudiante['promedio'];
+                                            if ($promedio >= 0.0 && $promedio <= 3.9) {
+                                                $categoria = "bajo";
+                                                $color = "badge-light-danger";
+                                            } elseif ($promedio >= 4.0 && $promedio <= 4.9) {
+                                                $categoria = "regular";
+                                                $color = "badge-light-warning";
+                                            } elseif ($promedio >= 5.0 && $promedio <= 5.9) {
+                                                $categoria = "medio";
+                                                $color = "badge-light-primary";
+                                            } elseif ($promedio >= 6.0 && $promedio <= 7.0) {
+                                                $categoria = "destacado";
+                                                $color = "badge-light-success";
+                                            } else {
+                                                $categoria = "sin-datos";
+                                                $color = "badge-light-secondary";
+                                            }
+                                        ?>
+                                        <tr class="estudiante <?php echo $categoria; ?>">
+                                            <td>
+                                                <?php echo htmlspecialchars($estudiante['nombre_curso']); ?>
+                                            </td>
+                                            <td>
+                                                <div class="d-flex align-items-center">
+                                                    <i class="feather icon-user bg-c-blue update-icon mr-3"></i>
+                                                    <div>
+                                                        <h6 class="mb-1"><?php echo htmlspecialchars($estudiante['nombres'] . ' ' . $estudiante['apellidos']); ?></h6>
+                                                        <div style="display: flex; align-items: center; gap: 8px;">
+                                                            <p class="text-muted mb-1" style="margin-bottom: 0;">Promedio: <?php echo number_format($promedio, 1); ?></p>
+                                                            <span class="badge <?php echo $color; ?>"><?php echo ucfirst($categoria); ?></span>
+                                                        </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        
+                    </div>
+                </div>
+            </div>
+
+        </div>
+        <!-- [ Main Content ] end -->
+    </div>
+</div>
+<!-- [ Main Content ] end -->
+
+    <!--Eliminar el boton de Tema Pro-->
+    <script>document.addEventListener("DOMContentLoaded", function() {
+    const fixedButton = document.querySelector(".fixed-button");
+    if (fixedButton) {
+        fixedButton.remove();
+    }
+});
+</script>
+
+<?php include 'includes/footer.php'; ?>
+
+            <!-- Add this CSS before the closing head tag -->
+            <style>
+            .search-container {
+                position: relative;
+            }
+            .search-input {
+                padding-left: 35px;
+                border-radius: 30px;
+                background-color: #f4f7fa;
+                border: none;
+                transition: all 0.3s ease;
+            }
+            .search-input:focus {
+                background-color: #fff;
+                box-shadow: 0 0 5px rgba(0,0,0,0.1);
+            }
+            .search-icon {
+                position: absolute;
+                left: 12px;
+                top: 50%;
+                transform: translateY(-50%);
+                color: #888;
+                font-size: 16px;
+            }
+            .estudiante {
+                border-bottom: 1px solid #e9ecef;
+                padding: 15px 0;
+            }
+            .estudiante:last-child {
+                border-bottom: none;
+            }
+            .badge {
+                font-size: 12px;
+                padding: 5px 10px;
+                border-radius: 20px;
+            }
+            .badge-light-danger {
+                background-color: #f8d7da;
+                color: #721c24;
+            }
+            .badge-light-warning {
+                background-color: #fff3cd;
+                color: #856404;
+            }
+            .badge-light-primary {
+                background-color: #cfe2ff;
+                color: #084298;
+            }
+            .badge-light-success {
+                background-color: #d1e7dd;
+                color: #0f5132;
+            }
+            .update-icon {
+                width: 40px;
+                height: 40px;
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 18px;
+                color: #fff;
+            }
+            .bg-c-blue {
+                background-color: #0d6efd;
+            }
+            </style>
+            <script>
+            
+            document.addEventListener('DOMContentLoaded', function() {
+                const searchInput = document.getElementById('searchProfesor');
+                const table = document.getElementById('profesoresTable');
+                const rows = table.getElementsByTagName('tbody')[0].getElementsByTagName('tr');
+
+                searchInput.addEventListener('keyup', function() {
+                    const searchTerm = searchInput.value.toLowerCase();
+
+                    for (let row of rows) {
+                        const profesorName = row.querySelector('h6').textContent.toLowerCase();
+                        row.style.display = profesorName.includes(searchTerm) ? '' : 'none';
+                    }
+                });
+            });
+
+            // Add the filtering functionality for students
+            document.addEventListener('DOMContentLoaded', function() {
+                const filtroRendimiento = document.getElementById('filtroRendimiento');
+                const listadoEstudiantes = document.getElementById('listadoEstudiantes');
+
+                filtroRendimiento.addEventListener('change', function() {
+                    const categoriaSeleccionada = this.value;
+                    const estudiantes = listadoEstudiantes.getElementsByClassName('estudiante');
+
+                    for (let estudiante of estudiantes) {
+                        if (categoriaSeleccionada === 'todos' || estudiante.classList.contains(categoriaSeleccionada)) {
+                            estudiante.style.display = '';
+                        } else {
+                            estudiante.style.display = 'none';
+                        }
+                    }
+                });
+            });
+            document.addEventListener('DOMContentLoaded', function() {
+                // Buscador de profesores
+                const searchInputProf = document.getElementById('searchProfesor');
+                const profesoresTable = document.getElementById('profesoresTable');
+                if (searchInputProf && profesoresTable) {
+                    const rowsProf = profesoresTable.getElementsByTagName('tbody')[0].getElementsByTagName('tr');
+                    searchInputProf.addEventListener('keyup', function() {
+                        const searchTerm = searchInputProf.value.toLowerCase();
+                        for (let row of rowsProf) {
+                            const profesorName = row.querySelector('h6').textContent.toLowerCase();
+                            row.style.display = profesorName.includes(searchTerm) ? '' : 'none';
+                        }
+                    });
+                }
+                // Buscador de estudiantes
+                const searchInputEst = document.getElementById('searchEstudiante');
+                const estudiantesTable = document.getElementById('listadoEstudiantes');
+                if (searchInputEst && estudiantesTable) {
+                    const rowsEst = estudiantesTable.getElementsByTagName('tbody')[0].getElementsByTagName('tr');
+                    searchInputEst.addEventListener('keyup', function() {
+                        const searchTerm = searchInputEst.value.toLowerCase();
+                        for (let row of rowsEst) {
+                            const estudianteName = row.querySelector('h6').textContent.toLowerCase();
+                            row.style.display = estudianteName.includes(searchTerm) ? '' : 'none';
+                        }
+                    });
+                }
+            });
+            </script>
+
+            <script src="assets/js/vendor-all.min.js"></script>
+    <script src="assets/js/plugins/bootstrap.min.js"></script>
+    <script src="assets/js/ripple.js"></script>
+    <script src="assets/js/pcoded.min.js"></script>

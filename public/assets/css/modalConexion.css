@@ -1,0 +1,10 @@
+#conexion-modal {
+  transition: background 0.3s;
+}
+#conexion-modal-content {
+  animation: modalFadeIn 0.5s;
+}
+@keyframes modalFadeIn {
+  from { transform: scale(0.8); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}

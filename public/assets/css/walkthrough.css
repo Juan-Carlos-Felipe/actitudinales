@@ -1,0 +1,471 @@
+/* Walkthrough Styles - Moderno y Dinámico */
+.walkthrough-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.8);
+    z-index: 10000;
+    display: none;
+    backdrop-filter: blur(3px);
+    animation: fadeIn 0.3s ease-in-out;
+}
+
+.walkthrough-spotlight {
+    position: absolute;
+    border-radius: 12px;
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.8);
+    transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    z-index: 10001;
+    animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+    0%, 100% { box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.8), 0 0 20px rgba(74, 144, 226, 0.6); }
+    50% { box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.8), 0 0 30px rgba(74, 144, 226, 0.8); }
+}
+
+.walkthrough-tooltip {
+    position: absolute;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    padding: 25px;
+    border-radius: 16px;
+    max-width: 400px;
+    min-width: 320px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+    z-index: 10002;
+    transform: scale(0.8);
+    opacity: 0;
+    transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    border: 2px solid rgba(255, 255, 255, 0.2);
+}
+
+.walkthrough-tooltip.show {
+    transform: scale(1);
+    opacity: 1;
+}
+
+.walkthrough-tooltip::before {
+    content: '';
+    position: absolute;
+    width: 0;
+    height: 0;
+    border-style: solid;
+}
+
+.walkthrough-tooltip.top::before {
+    bottom: -12px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-width: 12px 12px 0 12px;
+    border-color: #667eea transparent transparent transparent;
+}
+
+.walkthrough-tooltip.bottom::before {
+    top: -12px;
+    left: 50%;
+    transform: translateX(-50%);
+    border-width: 0 12px 12px 12px;
+    border-color: transparent transparent #667eea transparent;
+}
+
+.walkthrough-tooltip.left::before {
+    right: -12px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-width: 12px 0 12px 12px;
+    border-color: transparent transparent transparent #667eea;
+}
+
+.walkthrough-tooltip.right::before {
+    left: -12px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-width: 12px 12px 12px 0;
+    border-color: transparent #667eea transparent transparent;
+}
+
+.walkthrough-header {
+    display: flex;
+    align-items: center;
+    margin-bottom: 15px;
+    padding-bottom: 15px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.walkthrough-icon {
+    width: 40px;
+    height: 40px;
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 15px;
+    font-size: 18px;
+}
+
+.walkthrough-title {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0;
+    flex: 1;
+}
+
+.walkthrough-step-counter {
+    background: rgba(255, 255, 255, 0.2);
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.walkthrough-content {
+    margin-bottom: 20px;
+    line-height: 1.6;
+    font-size: 14px;
+}
+
+.walkthrough-highlight {
+    background: rgba(255, 255, 255, 0.2);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 500;
+}
+
+.walkthrough-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    margin-top: 20px;
+    padding-top: 20px;
+    border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.walkthrough-btn {
+    padding: 10px 20px;
+    border: none;
+    border-radius: 25px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    font-size: 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.walkthrough-btn-primary {
+    background: rgba(255, 255, 255, 0.9);
+    color: #667eea;
+}
+
+.walkthrough-btn-primary:hover {
+    background: white;
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+}
+
+.walkthrough-btn-secondary {
+    background: transparent;
+    color: rgba(255, 255, 255, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.walkthrough-btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: white;
+}
+
+.walkthrough-btn-skip {
+    background: transparent;
+    color: rgba(255, 255, 255, 0.6);
+    border: none;
+    padding: 5px 10px;
+    font-size: 12px;
+    align-self: flex-start;
+}
+
+.walkthrough-btn-skip:hover {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.walkthrough-progress {
+    width: 100%;
+    margin: 0;
+}
+
+.walkthrough-progress-bar {
+    width: 100%;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.walkthrough-progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #4facfe 0%, #00f2fe 100%);
+    border-radius: 2px;
+    transition: width 0.4s ease;
+}
+
+.walkthrough-controls-buttons {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+}
+
+/* Animaciones */
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes slideInUp {
+    from {
+        transform: translateY(30px);
+        opacity: 0;
+    }
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+@keyframes bounce {
+    0%, 20%, 53%, 80%, 100% {
+        transform: translate3d(0,0,0);
+    }
+    40%, 43% {
+        transform: translate3d(0, -30px, 0);
+    }
+    70% {
+        transform: translate3d(0, -15px, 0);
+    }
+    90% {
+        transform: translate3d(0, -4px, 0);
+    }
+}
+
+/* Botón de ayuda en navbar */
+.help-button {
+    position: relative;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border: none;
+    color: white;
+    padding: 8px 12px;
+    border-radius: 20px;
+    cursor: pointer;
+    transition: all 0.3s ease;
+    font-size: 14px;
+    margin-left: 10px;
+}
+
+.help-button:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+}
+
+.help-button i {
+    margin-right: 5px;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .walkthrough-tooltip {
+        max-width: 300px;
+        min-width: 280px;
+        padding: 20px;
+    }
+    
+    .walkthrough-title {
+        font-size: 16px;
+    }
+    
+    .walkthrough-content {
+        font-size: 13px;
+    }
+    
+    .walkthrough-controls {
+        flex-direction: column;
+        gap: 10px;
+    }
+    
+    .walkthrough-controls-buttons {
+        flex-direction: column;
+        gap: 10px;
+    }
+}
+
+/* Estilos adicionales para elementos específicos del dashboard */
+.search-container {
+    position: relative;
+}
+
+.search-input {
+    padding-left: 35px;
+    border-radius: 30px;
+    background-color: #f4f7fa;
+    border: none;
+    transition: all 0.3s ease;
+}
+
+.search-input:focus {
+    background-color: #fff;
+    box-shadow: 0 0 5px rgba(0,0,0,0.1);
+}
+
+.search-icon {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #888;
+    font-size: 16px;
+}
+
+.estudiante {
+    border-bottom: 1px solid #e9ecef;
+    padding: 15px 0;
+}
+
+.estudiante:last-child {
+    border-bottom: none;
+}
+
+.badge {
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 20px;
+}
+
+.badge-light-danger {
+    background-color: #f8d7da;
+    color: #721c24;
+}
+
+.badge-light-warning {
+    background-color: #fff3cd;
+    color: #856404;
+}
+
+.badge-light-primary {
+    background-color: #cfe2ff;
+    color: #084298;
+}
+
+.badge-light-success {
+    background-color: #d1e7dd;
+    color: #0f5132;
+}
+
+
+.update-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    color: #fff;
+}
+
+.bg-c-blue {
+    background-color: #0d6efd;
+}
+
+/* Botón de inicio del tour */
+.tour-start-button {
+    position: fixed;
+    top: 50%;
+    right: 30px;
+    transform: translateY(-50%);
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    padding: 0;
+    border-radius: 25px;
+    box-shadow: 0 10px 30px rgba(102, 126, 234, 0.4);
+    cursor: pointer;
+    z-index: 10005;
+    animation: slideInRight 0.8s ease-out, pulse 2s infinite;
+    transition: all 0.3s ease;
+    overflow: hidden;
+    min-width: 280px;
+}
+
+.tour-start-button:hover {
+    transform: translateY(-50%) scale(1.05);
+    box-shadow: 0 15px 40px rgba(102, 126, 234, 0.6);
+}
+
+.tour-button-content {
+    display: flex;
+    align-items: center;
+    padding: 15px 20px;
+    position: relative;
+    z-index: 2;
+}
+
+.tour-icon {
+    font-size: 24px;
+    margin-right: 15px;
+    animation: bounce 2s infinite;
+}
+
+.tour-text {
+    flex: 1;
+    line-height: 1.3;
+}
+
+.tour-text strong {
+    font-size: 16px;
+    display: block;
+}
+
+.tour-text span {
+    font-size: 13px;
+    opacity: 0.9;
+}
+
+.tour-arrow {
+    font-size: 18px;
+    margin-left: 10px;
+    transition: transform 0.3s ease;
+}
+
+.tour-start-button:hover .tour-arrow {
+    transform: translateX(5px);
+}
+
+.tour-pulse {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 25px;
+    animation: pulse-bg 3s infinite;
+}
+
+@keyframes pulse {
+    0%, 100% { transform: translateY(-50%) scale(1); }
+    50% { transform: translateY(-50%) scale(1.02); }
+}
+
+@keyframes pulse-bg {
+    0%, 100% { opacity: 0; }
+    50% { opacity: 1; }
+}
+
+@keyframes bounce {
+    0%, 20%, 50%, 80%, 100% { transform: translateY(0); }
+    40% { transform: translateY(-5px); }
+    60% { transform: translateY(-3px); }
+}
+

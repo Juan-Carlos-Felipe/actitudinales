@@ -1,0 +1,1 @@
+[10-Mar-2026 17:21:22 Europe/Berlin] obtener_evaluacion.php error: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'id_evaluacion' in 'field list'

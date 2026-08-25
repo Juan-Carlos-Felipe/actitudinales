@@ -1,0 +1,39 @@
+<?php
+require_once '../config/database.php';
+
+header('Content-Type: application/json');
+
+try {
+    if (!isset($_GET['id'])) {
+        throw new Exception('ID del profesor no proporcionado');
+    }
+
+    $profesor_id = mysqli_real_escape_string($conexion, $_GET['id']);
+
+    $query = "SELECT p.id_profesor, p.nombres, p.apellidos, u.email 
+              FROM profesores p 
+              INNER JOIN usuarios u ON p.id_usuario = u.id_usuario 
+              WHERE p.id_profesor = ?";
+              
+    $stmt = mysqli_prepare($conexion, $query);
+    mysqli_stmt_bind_param($stmt, "i", $profesor_id);
+    mysqli_stmt_execute($stmt);
+    $result = mysqli_stmt_get_result($stmt);
+    $profesor = mysqli_fetch_assoc($result);
+
+    if (!$profesor) {
+        throw new Exception('Profesor no encontrado');
+    }
+
+    echo json_encode([
+        'success' => true,
+        'profesor' => $profesor
+    ]);
+
+} catch (Exception $e) {
+    echo json_encode([
+        'success' => false,
+        'error' => $e->getMessage()
+    ]);
+}
+?> 

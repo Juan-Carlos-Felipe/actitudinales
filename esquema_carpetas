@@ -1,0 +1,43 @@
+actitudinales/
+├── config/                      # Configuración del proyecto
+│   ├── database.php             # Configuración de conexión a la base de datos
+│   ├── constants.php            # Constantes globales (URL base, rutas, etc.)
+│   └── init.php                 # Carga de configuraciones y dependencias
+├── public/                      # Carpeta pública (document root del servidor web)
+│   ├── assets/                  # Archivos estáticos accesibles públicamente
+│   │   ├── css/                 # Archivos CSS compilados
+│   │   ├── fonts/               # Fuentes
+│   │   ├── images/              # Imágenes
+│   │   └── js/                  # Archivos JavaScript compilados
+│   ├── index.php                # Página principal (login por defecto)
+│   ├── dashboard.php            # Panel de control (según rol)
+│   └── student.php              # Página de vista para estudiantes
+├── src/                         # Archivos fuente (antes de compilación, si usas Gulp/Webpack)
+│   ├── assets/                  # Archivos fuente de CSS/JS
+│   │   ├── css/                 # SCSS o CSS fuente
+│   │   └── js/                  # Archivos JS fuente
+│   ├── html/                    # Plantillas HTML fuente
+│   └── views/                   # Vistas del sistema (PHP con HTML)
+├── app/                         # Lógica y funcionalidades del sistema
+│   ├── controllers/             # Controladores PHP (lógica de negocio)
+│   │   ├── AuthController.php   # Autenticación
+│   │   ├── AdminController.php  # Funciones del administrador
+│   │   ├── ProfesorController.php  # Funciones del profesor
+│   │   ├── AlumnoController.php # Funciones del alumno
+│   └── models/                  # Modelos para interactuar con la base de datos
+│       ├── Usuario.php          # Modelo de usuarios
+│       ├── Alumno.php           # Modelo de alumnos
+│       ├── Profesor.php         # Modelo de profesores
+│       ├── Curso.php            # Modelo de cursos
+│       └── Nota.php             # Modelo de notas
+├── tests/                       # Pruebas (unitarias y funcionales)
+├── vendor/                      # Librerías de Composer
+├── storage/                     # Archivos generados por el sistema (logs, subidas)
+│   ├── logs/                    # Logs de errores
+│   └── uploads/                 # Archivos subidos (por ejemplo, imágenes de usuarios)
+├── .babelrc                     # Configuración de Babel
+├── gulpfile.js                  # Configuración de Gulp
+├── package.json                 # Dependencias de Node.js
+├── composer.json                # Dependencias de PHP (Composer)
+├── .gitignore                   # Archivos ignorados por Git
+└── README.md                    # Documentación del proyecto
