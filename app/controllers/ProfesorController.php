@@ -159,10 +159,65 @@ class ProfesorController {
         }
     }
 
+    public function cambiarEstadoProfesor(int $idProfesor, int $nuevoEstado, ?string $motivo = null, int $adminUserId = 0) {
+        $startedTx = false;
+        try {
+            $startedTx = $this->beginTransactionSafe();
+
+            $stmtProf = $this->conn->prepare("SELECT id_profesor, id_usuario FROM profesores WHERE id_profesor = :id LIMIT 1");
+            $stmtProf->execute(['id' => $idProfesor]);
+            $prof = $stmtProf->fetch(PDO::FETCH_ASSOC);
+
+            if (!$prof) {
+                $this->rollbackIfStarted($startedTx);
+                return ['success' => false, 'error' => 'Profesor no encontrado'];
+            }
+
+            $idUsuario = (int)($prof['id_usuario'] ?? 0);
+            $hasEstado = dbColumnExists($this->conn, 'usuarios', 'estado');
+
+            $estadoAnterior = 1;
+            if ($idUsuario > 0 && $hasEstado) {
+                $stmtUser = $this->conn->prepare("SELECT estado FROM usuarios WHERE id_usuario = :id LIMIT 1");
+                $stmtUser->execute(['id' => $idUsuario]);
+                $estadoAnterior = (int)($stmtUser->fetchColumn() ?? 1);
+
+                $stmtUpd = $this->conn->prepare("UPDATE usuarios SET estado = :estado WHERE id_usuario = :id");
+                $stmtUpd->execute(['estado' => $nuevoEstado, 'id' => $idUsuario]);
+            }
+
+            if (dbTableExists($this->conn, 'historial_estado_funcionarios')) {
+                $stmtHist = $this->conn->prepare("
+                    INSERT INTO historial_estado_funcionarios
+                        (id_profesor, id_usuario, estado_anterior, estado_nuevo, motivo, id_usuario_admin)
+                    VALUES
+                        (:id_profesor, :id_usuario, :estado_anterior, :estado_nuevo, :motivo, :admin_id)
+                ");
+                $stmtHist->execute([
+                    'id_profesor' => $idProfesor,
+                    'id_usuario' => $idUsuario,
+                    'estado_anterior' => $estadoAnterior,
+                    'estado_nuevo' => $nuevoEstado,
+                    'motivo' => $motivo,
+                    'admin_id' => $adminUserId
+                ]);
+            }
+
+            $this->commitIfStarted($startedTx);
+            return ['success' => true, 'message' => 'Estado del funcionario actualizado correctamente'];
+        } catch (PDOException $e) {
+            $this->rollbackIfStarted($startedTx);
+            return ['success' => false, 'error' => $e->getMessage()];
+        } catch (Throwable $e) {
+            $this->rollbackIfStarted($startedTx);
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
     public function obtenerProfesores() {
         try {
-            $selectEstado = dbColumnExists($this->conn, 'usuarios', 'estado') ? ', u.estado' : '';
-            $query = "SELECT p.id_profesor, p.rut, p.nombres, p.apellidos, p.genero, u.email{$selectEstado}
+            $selectEstado = dbColumnExists($this->conn, 'usuarios', 'estado') ? ', u.estado' : ', 1 AS estado';
+            $query = "SELECT p.id_profesor, p.id_usuario, p.rut, p.nombres, p.apellidos, p.genero, u.email{$selectEstado}
                       FROM profesores p 
                       INNER JOIN usuarios u ON p.id_usuario = u.id_usuario 
                       ORDER BY p.apellidos, p.nombres";

@@ -107,28 +107,33 @@ class AlumnoController {
         }
     }
 
-    public function obtenerAlumnosPorCurso($id_curso) {
+    public function obtenerAlumnosPorCurso($id_curso, bool $incluirInactivos = true) {
         try {
             $anio_lectivo_id = getActiveAcademicYearId($this->conn);
+            $hasAsincronico = dbColumnExists($this->conn, 'alumnos', 'asincronico');
+            $asincronicoCol = $hasAsincronico ? "a.asincronico" : "0 AS asincronico";
+
+            $whereEstado = $incluirInactivos ? "" : " AND a.estado = 1";
+
             if ($anio_lectivo_id && dbTableExists($this->conn, 'matriculas')) {
                 $query = "
-                    SELECT a.*, c.nombre as curso_nombre
+                    SELECT a.*, {$asincronicoCol}, c.nombre as curso_nombre
                     FROM matriculas m
                     INNER JOIN alumnos a ON a.id_alumno = m.id_alumno
                     INNER JOIN cursos c ON m.id_curso = c.id_curso
                     WHERE m.id_curso = :id_curso
                       AND m.id_anio_lectivo = :id_anio_lectivo
-                      AND a.estado = 1
+                      {$whereEstado}
                     ORDER BY a.apellidos, a.nombres
                 ";
                 $stmt = $this->conn->prepare($query);
                 $stmt->execute(['id_curso' => $id_curso, 'id_anio_lectivo' => $anio_lectivo_id]);
             } else {
-                $query = "SELECT a.*, c.nombre as curso_nombre 
+                $query = "SELECT a.*, {$asincronicoCol}, c.nombre as curso_nombre
                           FROM alumnos a 
                           LEFT JOIN cursos c ON a.id_curso = c.id_curso 
                           WHERE a.id_curso = :id_curso 
-                          AND a.estado = 1
+                          {$whereEstado}
                           ORDER BY a.apellidos, a.nombres";
                 $stmt = $this->conn->prepare($query);
                 $stmt->execute(['id_curso' => $id_curso]);
@@ -209,14 +214,69 @@ class AlumnoController {
         return ['success' => false, 'error' => 'Obsoleto'];
     }
 
-    public function cambiarEstado($id_alumno, $estado) {
+    public function cambiarEstadoEstudiante(int $idAlumno, int $nuevoEstado, int $nuevoAsincronico = 0, ?string $motivo = null, int $adminUserId = 0) {
         try {
-            $stmt = $this->conn->prepare("UPDATE alumnos SET estado = :estado WHERE id_alumno = :id_alumno");
-            $stmt->execute(['estado' => $estado, 'id_alumno' => $id_alumno]);
-            return ['success' => true, 'message' => 'Estado actualizado correctamente'];
+            $this->conn->beginTransaction();
+
+            // Obtener estado actual del alumno
+            $stmtCurrent = $this->conn->prepare("SELECT estado, asincronico FROM alumnos WHERE id_alumno = :id LIMIT 1");
+            $stmtCurrent->execute(['id' => $idAlumno]);
+            $current = $stmtCurrent->fetch(PDO::FETCH_ASSOC);
+
+            if (!$current) {
+                $this->conn->rollBack();
+                return ['success' => false, 'error' => 'Estudiante no encontrado'];
+            }
+
+            $estadoAnterior = (int)($current['estado'] ?? 1);
+            $asincronicoAnterior = (int)($current['asincronico'] ?? 0);
+
+            // Actualizar tabla alumnos
+            $hasAsincronico = dbColumnExists($this->conn, 'alumnos', 'asincronico');
+            if ($hasAsincronico) {
+                $stmtUpd = $this->conn->prepare("UPDATE alumnos SET estado = :estado, asincronico = :asincronico WHERE id_alumno = :id");
+                $stmtUpd->execute([
+                    'estado' => $nuevoEstado,
+                    'asincronico' => $nuevoAsincronico,
+                    'id' => $idAlumno
+                ]);
+            } else {
+                $stmtUpd = $this->conn->prepare("UPDATE alumnos SET estado = :estado WHERE id_alumno = :id");
+                $stmtUpd->execute([
+                    'estado' => $nuevoEstado,
+                    'id' => $idAlumno
+                ]);
+            }
+
+            // Registrar en el historial si la tabla existe
+            if (dbTableExists($this->conn, 'historial_estado_estudiantes')) {
+                $stmtHist = $this->conn->prepare("
+                    INSERT INTO historial_estado_estudiantes
+                        (id_alumno, estado_anterior, estado_nuevo, asincronico_anterior, asincronico_nuevo, motivo, id_usuario_admin)
+                    VALUES
+                        (:id_alumno, :estado_anterior, :estado_nuevo, :asincronico_anterior, :asincronico_nuevo, :motivo, :admin_id)
+                ");
+                $stmtHist->execute([
+                    'id_alumno' => $idAlumno,
+                    'estado_anterior' => $estadoAnterior,
+                    'estado_nuevo' => $nuevoEstado,
+                    'asincronico_anterior' => $asincronicoAnterior,
+                    'asincronico_nuevo' => $nuevoAsincronico,
+                    'motivo' => $motivo,
+                    'admin_id' => $adminUserId
+                ]);
+            }
+
+            $this->conn->commit();
+            return ['success' => true, 'message' => 'Estado del estudiante actualizado correctamente'];
         } catch (PDOException $e) {
+            if ($this->conn->inTransaction()) $this->conn->rollBack();
             return ['success' => false, 'error' => $e->getMessage()];
         }
+    }
+
+    public function cambiarEstado($id_alumno, $estado) {
+        return $this->cambiarEstadoEstudiante((int)$id_alumno, (int)$estado, 0, null, (int)($_SESSION['user_id'] ?? 0));
     }
 
     public function actualizarAlumno($id, $rut, $nombres, $apellidos, $id_curso) {

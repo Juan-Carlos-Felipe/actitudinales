@@ -425,6 +425,8 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
                                 <table class="table table-bordered table-hover table-striped align-middle">
                                     <thead class="table-light">
                                         <tr>
+                                            <th style="width: 50px;">N°</th>
+                                            <th style="width: 80px;" class="text-center">Fotografía</th>
                                             <th>Nombre del Alumno</th>
                                             <th>Asignatura</th>
                                             <th>Mes</th>
@@ -434,7 +436,7 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
                                     </thead>
                                     <tbody id="lista-alumnos-asignatura" data-guide="lista-estudiantes">
                                         <tr>
-                                            <td colspan="5" class="text-center">Seleccione un curso, una asignatura y un mes para ver los estudiantes</td>
+                                            <td colspan="7" class="text-center">Seleccione un curso, una asignatura y un mes para ver los estudiantes</td>
                                         </tr>
                                     </tbody>
                                 </table>
@@ -445,6 +447,25 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
             </div>
         </div>
     </main>
+
+    <!-- Modal Visor Ampliado de Fotografía -->
+    <div class="modal fade" id="modalVisorFoto" tabindex="-1" aria-hidden="true" style="z-index: 1090;">
+      <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg bg-dark text-white">
+          <div class="modal-header border-secondary">
+            <h5 class="modal-title" id="visorFotoNombre">Fotografía del Estudiante</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body text-center p-4">
+            <img id="visorFotoImg" src="" alt="Fotografía ampliada" class="img-fluid rounded shadow" style="max-height: 70vh; object-fit: contain;">
+          </div>
+          <div class="modal-footer border-secondary justify-content-between">
+            <span class="text-white-50 small"><i class="bi bi-info-circle me-1"></i>Presione Escape o haga clic fuera para cerrar</span>
+            <button type="button" class="btn btn-outline-light btn-sm" data-bs-dismiss="modal">Cerrar</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Modal Evaluación de Indicadores -->
     <div class="modal fade" id="modalNotas" tabindex="-1" aria-labelledby="modalNotasLabel" aria-hidden="true">
@@ -647,10 +668,15 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
             if (!fotoImgModal) return;
             const u = (typeof fotoUrl === 'string') ? fotoUrl.trim() : '';
             if (u) {
-                fotoImgModal.src = `${u}${u.includes('?') ? '&' : '?'}v=${Date.now()}`;
+                const src = `${u}${u.includes('?') ? '&' : '?'}v=${Date.now()}`;
+                fotoImgModal.src = src;
+                fotoImgModal.setAttribute('data-foto', src);
             } else {
                 fotoImgModal.src = defaultFotoUrl;
+                fotoImgModal.setAttribute('data-foto', defaultFotoUrl);
             }
+            fotoImgModal.classList.add('cursor-pointer');
+            fotoImgModal.title = 'Haga clic para ampliar fotografía';
         };
 
         const syncFotoDesdeLista = (alumnoId) => {
@@ -1441,13 +1467,13 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
                 if (reqId !== estudiantesReqId) return;
                 
                 if (data.message) {
-                    tbody.innerHTML = `<tr><td colspan="5" class="text-center">${data.message}</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="7" class="text-center">${data.message}</td></tr>`;
                     estudiantesLista = [];
                     return;
                 }
                 
                 if (data.error) {
-                    tbody.innerHTML = `<tr><td colspan="5" class="text-center">Error: ${data.error}</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="7" class="text-center">Error: ${data.error}</td></tr>`;
                     estudiantesLista = [];
                     return;
                 }
@@ -1456,33 +1482,80 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
                     id: est.id_alumno,
                     nombre: `${est.apellidos}, ${est.nombres}`,
                     nota: est.nota,
-                    estado: est.estado,
+                    estado: parseInt(est.estado, 10),
+                    asincronico: parseInt(est.asincronico, 10),
                     foto_url: (est && typeof est.foto_url === 'string') ? est.foto_url : ''
                 }));
                 
-                tbody.innerHTML = data.map(estudiante => `
-                    <tr>
-                        <td>${estudiante.apellidos}, ${estudiante.nombres}</td>
-                        <td>${estudiante.nombre_asignatura}</td>
-                        <td>${estudiante.nombre_mes}</td>
-                        <td>${estudiante.nota ? estudiante.nota : '-'}</td>
-                        <td>
-                            <button type="button"
-                                class="btn ${estudiante.estado == 0 ? 'btn-secondary' : (estudiante.nota ? 'btn-success' : 'btn-primary')} btn-sm btn-evaluar"
-                                data-guide="boton-evaluar-estudiante"
-                                data-id-alumno="${estudiante.id_alumno}"
-                                data-nombre-alumno="${estudiante.apellidos}, ${estudiante.nombres}"
-                                data-asignatura-id="${asignaturaId}"
-                                data-mes="${mesActual}"
-                                data-bs-toggle="tooltip"
-                                title="${estudiante.estado == 0 ? 'Estudiante deshabilitado' : (estudiante.nota ? 'Evaluado - Promedio: ' + estudiante.nota : 'Sin evaluar')}"
-                                ${estudiante.estado == 0 ? 'disabled' : ''}>
-                                <i class="bi bi-pencil-square"></i>
-                                ${estudiante.estado == 0 ? 'Deshabilitado' : (estudiante.nota ? 'Evaluado' : 'Evaluar')}
-                            </button>
-                        </td>
-                    </tr>
-                `).join('');
+                tbody.innerHTML = data.map((estudiante, index) => {
+                    const isActivo = parseInt(estudiante.estado, 10) === 1;
+                    const isAsincronico = parseInt(estudiante.asincronico, 10) === 1;
+
+                    let rowClass = '';
+                    let nameHtml = `${estudiante.apellidos}, ${estudiante.nombres}`;
+                    let btnText = 'Evaluar';
+                    let btnClass = 'btn-primary';
+                    let btnDisabled = false;
+                    let tooltipTitle = 'Sin evaluar';
+
+                    if (!isActivo) {
+                        rowClass = 'table-secondary text-muted';
+                        nameHtml = `<span class="text-danger text-decoration-line-through">${estudiante.apellidos}, ${estudiante.nombres}</span> <span class="badge bg-danger ms-1">Deshabilitado</span>`;
+                        btnText = 'Deshabilitado';
+                        btnClass = 'btn-secondary';
+                        btnDisabled = true;
+                        tooltipTitle = 'Estudiante deshabilitado';
+                    } else if (isAsincronico) {
+                        nameHtml = `${estudiante.apellidos}, ${estudiante.nombres} <span class="badge bg-warning text-dark ms-1"><i class="bi bi-laptop"></i> Asincrónico</span>`;
+                        btnText = 'Asincrónico';
+                        btnClass = 'btn-outline-warning text-dark';
+                        btnDisabled = true;
+                        tooltipTitle = 'Estudiante asincrónico (no rinde evaluaciones actitudinales)';
+                    } else if (estudiante.nota) {
+                        btnText = 'Evaluado';
+                        btnClass = 'btn-success';
+                        tooltipTitle = 'Evaluado - Promedio: ' + estudiante.nota;
+                    }
+
+                    const fotoSrc = (estudiante.foto_url && estudiante.foto_url.trim() !== '')
+                        ? (estudiante.foto_url.startsWith('http') || estudiante.foto_url.startsWith('/') ? estudiante.foto_url : 'uploads/' + estudiante.foto_url)
+                        : 'assets/images/user/user_1.png';
+
+                    return `
+                        <tr class="${rowClass}">
+                            <td class="fw-bold text-muted">${index + 1}</td>
+                            <td class="text-center">
+                                <img src="${fotoSrc}"
+                                     alt="Foto"
+                                     class="rounded-circle cursor-pointer img-thumbnail visor-foto-trigger"
+                                     style="width: 40px; height: 40px; object-fit: cover;"
+                                     data-nombre="${estudiante.apellidos}, ${estudiante.nombres}"
+                                     data-foto="${fotoSrc}"
+                                     title="Haga clic para ampliar"
+                                     onerror="this.src='assets/images/user/user_1.png'">
+                            </td>
+                            <td>${nameHtml}</td>
+                            <td>${estudiante.nombre_asignatura}</td>
+                            <td>${estudiante.nombre_mes}</td>
+                            <td>${estudiante.nota ? estudiante.nota : '-'}</td>
+                            <td>
+                                <button type="button"
+                                    class="btn ${btnClass} btn-sm btn-evaluar"
+                                    data-guide="boton-evaluar-estudiante"
+                                    data-id-alumno="${estudiante.id_alumno}"
+                                    data-nombre-alumno="${estudiante.apellidos}, ${estudiante.nombres}"
+                                    data-asignatura-id="${asignaturaId}"
+                                    data-mes="${mesActual}"
+                                    data-bs-toggle="tooltip"
+                                    title="${tooltipTitle}"
+                                    ${btnDisabled ? 'disabled' : ''}>
+                                    <i class="bi bi-pencil-square"></i>
+                                    ${btnText}
+                                </button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
                 
                 // Agregar event listeners a los botones de evaluar
                 document.querySelectorAll('.btn-evaluar').forEach(btn => {
@@ -1547,6 +1620,20 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
             btnGuardar.innerHTML = '<i class="bi bi-save"></i> Guardar';
             btnGuardar.disabled = false;
         }
+
+        // Evento para abrir el visor ampliado de fotos (tanto en la tabla como en el modal de evaluación)
+        $(document).on('click', '.visor-foto-trigger, #foto-estudiante-modal', function() {
+            const nombre = $(this).data('nombre') || document.getElementById('nombre-estudiante-modal').textContent || 'Estudiante';
+            const fotoSrc = $(this).data('foto') || $(this).attr('src') || 'assets/images/user/user_1.png';
+
+            document.getElementById('visorFotoNombre').textContent = 'Fotografía: ' + nombre;
+            const visorImg = document.getElementById('visorFotoImg');
+            visorImg.src = fotoSrc;
+            visorImg.onerror = function() { this.src = 'assets/images/user/user_1.png'; };
+
+            const modalVisor = new bootstrap.Modal(document.getElementById('modalVisorFoto'));
+            modalVisor.show();
+        });
 
         // Función para abrir el modal de evaluación
         function abrirModalEvaluacion(alumnoId, nombreAlumno, asignaturaId, mes, evaluacionPrevia) {
@@ -2070,73 +2157,104 @@ if (isset($_SESSION['id_rol']) && $_SESSION['id_rol'] == 3) {
     }
 }
 
-        // Función para avanzar al siguiente estudiante
+        // Obtener siguiente estudiante evaluable (activo y no asincrónico)
+        function obtenerSiguienteEstudianteEvaluable(desdeIndice) {
+            for (let i = desdeIndice + 1; i < estudiantesLista.length; i++) {
+                const est = estudiantesLista[i];
+                if (parseInt(est.estado, 10) === 1 && parseInt(est.asincronico, 10) !== 1) {
+                    return { estudiante: est, indice: i };
+                }
+            }
+            return null;
+        }
+
+        // Obtener anterior estudiante evaluable (activo y no asincrónico)
+        function obtenerAnteriorEstudianteEvaluable(desdeIndice) {
+            for (let i = desdeIndice - 1; i >= 0; i--) {
+                const est = estudiantesLista[i];
+                if (parseInt(est.estado, 10) === 1 && parseInt(est.asincronico, 10) !== 1) {
+                    return { estudiante: est, indice: i };
+                }
+            }
+            return null;
+        }
+
+        // Función para retroceder al anterior estudiante activo/no asincrónico
+        function retrocederAnterior() {
+            const anteriorRes = obtenerAnteriorEstudianteEvaluable(indiceActual);
+            if (anteriorRes) {
+                indiceActual = anteriorRes.indice;
+                const anterior = anteriorRes.estudiante;
+                const asignaturaId = document.getElementById('asignatura').value;
+                const mes = document.getElementById('mes').value;
+                
+                const botonEstudiante = document.querySelector(`button[data-id-alumno="${anterior.id}"]`);
+                const evaluacionPrevia = botonEstudiante && botonEstudiante.classList.contains('btn-success');
+                
+                abrirModalEvaluacion(
+                    anterior.id,
+                    anterior.nombre,
+                    asignaturaId, 
+                    mes, 
+                    evaluacionPrevia
+                );
+            } else {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Inicio alcanzado',
+                    text: 'No hay más estudiantes activos anteriores en la lista.',
+                    timer: 2000,
+                    showConfirmButton: false
+                });
+            }
+        }
+
+        // Función para avanzar al siguiente estudiante activo/no asincrónico
         function avanzarSiguiente() {
+            const ejecAvanzar = () => {
+                const siguienteRes = obtenerSiguienteEstudianteEvaluable(indiceActual);
+                if (siguienteRes) {
+                    indiceActual = siguienteRes.indice;
+                    const siguiente = siguienteRes.estudiante;
+                    const asignaturaId = document.getElementById('asignatura').value;
+                    const mes = document.getElementById('mes').value;
+
+                    const botonEstudiante = document.querySelector(`button[data-id-alumno="${siguiente.id}"]`);
+                    const evaluacionPrevia = botonEstudiante ? botonEstudiante.classList.contains('btn-success') : false;
+
+                    abrirModalEvaluacion(
+                        siguiente.id,
+                        siguiente.nombre,
+                        asignaturaId,
+                        mes,
+                        evaluacionPrevia
+                    );
+                } else {
+                    if (modalNotasInstance) {
+                        modalNotasInstance.hide();
+                    }
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Evaluaciones del curso finalizadas',
+                        text: 'Se han recorrido todos los estudiantes activos disponibles en este curso y periodo.',
+                        confirmButtonText: 'Aceptar'
+                    });
+                }
+            };
+
             if (evaluacionesPendientes) {
                 if (confirm('Hay cambios sin guardar. ¿Desea guardar antes de avanzar?')) {
                     guardarNotas();
                     setTimeout(() => {
                         if (!evaluacionesPendientes) {
-                            if (indiceActual < estudiantesLista.length - 1) {
-                                indiceActual++;
-                                const siguiente = estudiantesLista[indiceActual];
-                                const asignaturaId = document.getElementById('asignatura').value;
-                                const mes = document.getElementById('mes').value;
-                                
-                                if (siguiente.estado == 0) {
-                                    alertaEstudianteDeshabilitado();
-                                    if (indiceActual < estudiantesLista.length - 1) {
-                                        avanzarSiguiente();
-                                    }
-                                    return;
-                                }
-                                
-                                // Buscar el botón correspondiente al estudiante para verificar si ya fue evaluado
-                                const botonEstudiante = document.querySelector(`button[data-id-alumno="${siguiente.id}"]`);
-                                const evaluacionPrevia = botonEstudiante ? botonEstudiante.classList.contains('btn-success') : false;
-                                
-                                abrirModalEvaluacion(
-                                    siguiente.id, 
-                                    siguiente.nombre, 
-                                    asignaturaId, 
-                                    mes, 
-                                    evaluacionPrevia  // Cambiar esta línea
-                                );
-                            }
+                            ejecAvanzar();
                         }
                     }, 1000);
                     return;
                 }
             }
-            
-            if (indiceActual < estudiantesLista.length - 1) {
-                indiceActual++;
-                const siguiente = estudiantesLista[indiceActual];
-                const asignaturaId = document.getElementById('asignatura').value;
-                const mes = document.getElementById('mes').value;
-                
-                if (siguiente.estado == 0) {
-                    alertaEstudianteDeshabilitado();
-                    if (indiceActual < estudiantesLista.length - 1) {
-                        avanzarSiguiente();
-                    }
-                    return;
-                }
-                
-                // Buscar el botón correspondiente al estudiante para verificar si ya fue evaluado
-                const botonEstudiante = document.querySelector(`button[data-id-alumno="${siguiente.id}"]`);
-                const evaluacionPrevia = botonEstudiante ? botonEstudiante.classList.contains('btn-success') : false;
-                
-                abrirModalEvaluacion(
-                    siguiente.id, 
-                    siguiente.nombre, 
-                    asignaturaId, 
-                    mes, 
-                    evaluacionPrevia  // Cambiar esta línea
-                );
-            } else {
-                alert('No hay más estudiantes en la lista.');
-            }
+
+            ejecAvanzar();
         }
 
         // Event listeners para los botones de navegación

@@ -70,11 +70,19 @@ try {
         throw new Exception('Curso no encontrado para el estudiante');
     }
 
-    $stmt_estado = $conexion->prepare("SELECT estado FROM alumnos WHERE id_alumno = :id_alumno LIMIT 1");
+    $hasAsincronico = dbColumnExists($conexion, 'alumnos', 'asincronico');
+    $stmt_estado = $conexion->prepare("SELECT estado" . ($hasAsincronico ? ", asincronico" : "") . " FROM alumnos WHERE id_alumno = :id_alumno LIMIT 1");
     $stmt_estado->execute([':id_alumno' => $alumno_id]);
-    $estado_alumno = (int)$stmt_estado->fetchColumn();
+    $rowAlumno = $stmt_estado->fetch(PDO::FETCH_ASSOC);
+
+    $estado_alumno = (int)($rowAlumno['estado'] ?? 0);
+    $asincronico_alumno = (int)($rowAlumno['asincronico'] ?? 0);
+
     if ($estado_alumno !== 1) {
-        throw new Exception('Estudiante inactivo');
+        throw new Exception('Estudiante deshabilitado. No se permite evaluar.');
+    }
+    if ($asincronico_alumno === 1) {
+        throw new Exception('Estudiante asincrónico. No puede ser evaluado en actitudinales.');
     }
 
     if ($anio_lectivo_id && dbTableExists($conexion, 'matriculas')) {
@@ -173,19 +181,25 @@ try {
         $promedio_final = 7.0;
     }
 
+    // Si viene un valor en formato entero (ej: 67 representa 6.7), convertirlo correctamente
+    $parseNotaVal = function($val) {
+        if ($val === null || $val === '') return null;
+        $str = str_replace(',', '.', (string)$val);
+        if (!is_numeric($str)) return null;
+        $num = (float)$str;
+        if ($num > 10.0) $num = $num / 10.0; // Convierte 67 -> 6.7
+        return round($num, 1);
+    };
+
     $promedio_calculado = (float)$promedio_final;
-    $promedio_final_input = isset($data['promedio_final']) && is_numeric($data['promedio_final'])
-        ? (float)$data['promedio_final']
-        : null;
-    if ($promedio_final_input !== null) {
-        $promedio_final_input = round($promedio_final_input, 1);
-        if ($promedio_final_input < 1.0) $promedio_final_input = 1.0;
-        if ($promedio_final_input > 7.0) $promedio_final_input = 7.0;
+    $promedio_final_input = isset($data['promedio_final']) ? $parseNotaVal($data['promedio_final']) : null;
+
+    // La fuente de verdad para la nota oficial guardada es el cálculo automático
+    $promedio_final = $promedio_calculado;
+    if ($promedio_final_input !== null && abs($promedio_final_input - $promedio_calculado) < 0.05) {
         $promedio_final = $promedio_final_input;
-    } else {
-        $promedio_final = $promedio_calculado;
     }
-    $nota_manual = abs($promedio_final - $promedio_calculado) >= 0.05 ? 1 : 0;
+    $nota_manual = 0;
 
     // 1. Insertar o Actualizar Evaluación Principal
     // Verificar si ya existe
